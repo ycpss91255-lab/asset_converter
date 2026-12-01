@@ -1,7 +1,9 @@
+import math
 import subprocess
 import sys
 
 import pytest
+from pxr import Usd, UsdPhysics
 
 from asset_converter.cli import main
 
@@ -43,6 +45,13 @@ def test_model_with_actuation_toml(urdf, tmp_path):
     rc = main(["model", str(urdf), "--target", "isaac", "-o", str(out),
                "--actuation", str(toml)])
     assert rc == 0
+    stage = Usd.Stage.Open(str(out / "r.usda"))
+    prims = [p for p in stage.Traverse() if p.GetName() == "rj"
+             and "PhysicsDriveAPI:angular" in p.GetAppliedSchemas()]
+    assert len(prims) == 1
+    drive = UsdPhysics.DriveAPI(prims[0], "angular")
+    assert drive.GetStiffnessAttr().Get() == pytest.approx(100 * math.pi / 180)
+    assert drive.GetDampingAttr().Get() == pytest.approx(4 * math.pi / 180)
 
 
 def test_model_bad_toml_exit1_no_traceback(urdf, tmp_path, capsys):
@@ -133,7 +142,7 @@ def test_package_repeatable_and_passed(urdf, tmp_path, monkeypatch):
     assert seen["actuation"] is None
 
 
-def test_python_dash_m_entry(urdf, tmp_path):
+def test_python_dash_m_gazebo_exit2(urdf, tmp_path):
     r = subprocess.run(
         [sys.executable, "-m", "asset_converter", "model", str(urdf),
          "--target", "gazebo", "-o", str(tmp_path / "o")],
@@ -141,3 +150,16 @@ def test_python_dash_m_entry(urdf, tmp_path):
     )
     assert r.returncode == 2
     assert "gazebo" in r.stderr
+    assert not (tmp_path / "o").exists()
+
+
+def test_python_dash_m_isaac_success(urdf, tmp_path):
+    out = tmp_path / "o"
+    r = subprocess.run(
+        [sys.executable, "-m", "asset_converter", "model", str(urdf),
+         "--target", "isaac", "-o", str(out)],
+        capture_output=True, text=True,
+    )
+    assert r.returncode == 0, r.stderr
+    assert (out / "r.usda").is_file()
+    assert str(out / "r.usda") in r.stdout
