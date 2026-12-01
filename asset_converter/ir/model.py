@@ -195,10 +195,12 @@ class Drive:
 class Sensor:
     """Sensor mount, as in sim_asset config/sensors.toml.
 
-    Only the common fields every type shares. The pose is not stored: the
-    URDF owns where ``link`` is. Per-type spec fields (resolution, FOV,
-    range, ...) are added with the per-type slices; until then they travel in
-    the free ``extras`` block, kept as given and not checked.
+    The common fields every type shares are typed fields. The pose is not
+    stored: the URDF owns where ``link`` is. The per-type required fields
+    (resolution, FOV, range, ... in SI) live in ``spec``, a read-only mapping
+    filled and validated by the frontend (frontends/sensors.py); it is kept
+    apart from ``extras``, the free block that is never checked, so a user
+    key can never shadow a spec field.
     """
 
     name: str
@@ -206,6 +208,7 @@ class Sensor:
     link: str
     update_rate_hz: float
     extras: dict = field(default_factory=dict, hash=False)
+    spec: dict = field(default_factory=dict, hash=False)
 
     def __post_init__(self):
         _name(self.name, "name")
@@ -219,6 +222,9 @@ class Sensor:
         if not isinstance(self.extras, dict):
             raise IRError("extras", "must be a dict")
         _set(self, "extras", MappingProxyType(dict(self.extras)))
+        if not isinstance(self.spec, dict):
+            raise IRError("spec", "must be a dict")
+        _set(self, "spec", MappingProxyType(dict(self.spec)))
 
 
 @dataclass(frozen=True)
