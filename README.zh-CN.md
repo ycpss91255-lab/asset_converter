@@ -14,6 +14,10 @@ URDF + TOML 转 USD 转换工具。在官方 urdf-usd-converter 基础上补充�
 
 种子代码的验证逻辑由 `devel-test` 内的 pytest 覆盖（`test/pytest/unit/test_sensor_validation.py`），`seed/` 出现语法错误会让构建失败。需要 Isaac Sim 的部分（`setup_sensor` 等）是参考代码，不在功能测试范围内。
 
+## 网格格式与颜色
+
+要保留视觉颜色请使用 DAE（COLLADA）网格：DAE 材质的 diffuse 颜色会以绑定 material 的形式保留在 USD 中，`.dae` 引用（含 `package://`）不会被降级成 STL。STL 没有颜色，颜色须在 USD 端另外应用。只带 diffuse 颜色（不含 PBR 的 roughness / metallic），转换器以线性色彩空间存储。
+
 ## 许可证
 
 [Apache-2.0](LICENSE)

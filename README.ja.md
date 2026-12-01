@@ -14,6 +14,10 @@ ycpss91255-lab/isaac @ c068e3a から抽出。センサー作成コード（Came
 
 シードコードの検証ロジックは `devel-test` の pytest（`test/pytest/unit/test_sensor_validation.py`）でカバーされ、`seed/` に構文エラーがあるとビルドが失敗します。Isaac Sim が必要な部分（`setup_sensor` など）は参考コードであり、機能テストの対象外です。
 
+## メッシュ形式と色
+
+見た目の色を保持するには DAE（COLLADA）メッシュを使用してください。DAE マテリアルの diffuse 色は、バインドされた material として USD に保持され、`.dae` 参照（`package://` を含む）が STL にダウングレードされることはありません。STL には色がないため、色は USD 側で別途適用します。扱うのは diffuse 色のみ（PBR の roughness / metallic は対象外）で、コンバーターはリニア色空間で保存します。
+
 ## ライセンス
 
 [Apache-2.0](LICENSE)
