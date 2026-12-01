@@ -180,3 +180,21 @@ def test_all_mismatches_reported_at_once(case):
 
     _tamper(out, edit)
     assert {m.joint for m in check_drives(out, toml)} == {"rp", "pv"}
+
+
+def _list_in_toml(toml, name):
+    # the converter rejects a mimic/fixed joint in actuation.toml, so list it
+    # only after conversion: the checker must still demand no DriveAPI there
+    toml.write_text(
+        toml.read_text() + f'[[joint]]\njoint = "{name}"\nmode = "effort"\n'
+    )
+
+
+@pytest.mark.parametrize("name", ["mim", "fx"])
+def test_drive_on_mimic_or_fixed_joint_is_reported(case, name):
+    out, toml = case
+    _list_in_toml(toml, name)
+    assert check_drives(out, toml) == []  # converter wrote no drive there
+    _tamper(out, lambda s: UsdPhysics.DriveAPI.Apply(_joint(s, name), "angular"))
+    (m,) = check_drives(out, toml)
+    assert (m.joint, m.field) == (name, "DriveAPI")
