@@ -421,3 +421,15 @@ def test_actuation_drives_reach_the_staged_conversion(tmp_path):
     drive = UsdPhysics.DriveAPI(joint, "angular")
     assert drive.GetStiffnessAttr().Get() == pytest.approx(100.0 * math.pi / 180)
     assert drive.GetDampingAttr().Get() == pytest.approx(4.0 * math.pi / 180)
+
+
+def test_new_output_dir_gets_the_umask_default_mode(tmp_path):
+    import os
+
+    umask = os.umask(0)
+    os.umask(umask)
+    urdf = tmp_path / "r.urdf"
+    urdf.write_text(_urdf(f'<link name="b">{_INERTIAL}</link>'))
+    out = tmp_path / "out"
+    convert_urdf(urdf, out)
+    assert (out.stat().st_mode & 0o777) == (0o777 & ~umask)

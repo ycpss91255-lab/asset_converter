@@ -13,6 +13,7 @@ and raises ConvertError when some are missing (second guard).
 
 from __future__ import annotations
 
+import os
 import shutil
 import tempfile
 import xml.etree.ElementTree as ET
@@ -138,6 +139,10 @@ def convert_urdf(
     # every step succeeded, so a late failure leaves ``out`` as it was.
     stage = Path(tempfile.mkdtemp(prefix=f".{out.name}.", suffix=".tmp", dir=out.parent))
     try:
+        # mkdtemp is 0700; a new ``out`` should get the umask default instead.
+        umask = os.umask(0)
+        os.umask(umask)
+        stage.chmod(0o777 & ~umask)
         rel = _convert_into(urdf, stage, packages, contact, drives, sensor_list)
         _publish(stage, out)
     finally:
