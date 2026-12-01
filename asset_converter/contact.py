@@ -12,7 +12,8 @@ Format (decided in sim_asset#100)::
 
 For EVERY link that has a collision, a ``UsdPhysics.MaterialAPI`` material
 (``staticFriction = dynamicFriction = friction``) is bound to its collision
-prims through ``material:binding:physics``. Links without an entry, and the
+prims through ``material:binding:physics``. Listing a link that has no
+collision is an error (the friction would have nowhere to go). Links without an entry, and the
 absence of a contact file, get ``DEFAULT_FRICTION`` (1.0), written explicitly:
 Isaac does not default to 1.0 when nothing is bound.
 
@@ -47,7 +48,7 @@ class ContactError(ValueError):
     """Invalid contact.toml or contact/USD mismatch (all problems listed)."""
 
 
-def _parse(path: str | Path) -> tuple[dict[str, float], list[str]]:
+def _parse(path: str | Path) -> tuple[dict[str, float], list[str], dict[str, int]]:
     errors: list[str] = []
     try:
         with open(path, "rb") as f:
@@ -69,10 +70,11 @@ def _parse(path: str | Path) -> tuple[dict[str, float], list[str]]:
 
     links = data.get("link", [])
     entries: dict[str, float] = {}
+    index: dict[str, int] = {}  # link name -> its [[link]] position
     seen: set[str] = set()
     if not isinstance(links, list) or not all(isinstance(x, dict) for x in links):
         errors.append("link: must be an array of tables ([[link]])")
-        return entries, errors
+        return entries, errors, index
 
     for i, entry in enumerate(links):
         where = f"link[{i}]"
@@ -96,6 +98,7 @@ def _parse(path: str | Path) -> tuple[dict[str, float], list[str]]:
             name = None
         else:
             seen.add(name)
+            index[name] = i
 
         value = entry.get("friction")
         if "friction" not in entry:
@@ -106,7 +109,7 @@ def _parse(path: str | Path) -> tuple[dict[str, float], list[str]]:
             errors.append(f"{where}.friction: must be finite and >= 0, got {value!r}")
         elif name is not None:
             entries[name] = float(value)
-    return entries, errors
+    return entries, errors, index
 
 
 def load_contact(path: str | Path) -> dict[str, float]:
@@ -114,7 +117,7 @@ def load_contact(path: str | Path) -> dict[str, float]:
 
     Raises ContactError listing every problem, each naming its field.
     """
-    entries, errors = _parse(path)
+    entries, errors, _ = _parse(path)
     if errors:
         raise ContactError(_format(path, errors))
     return entries
@@ -170,11 +173,11 @@ def apply_contact(
     for every link that has a collision.
     """
     if contact is None:
-        overrides, errors = {}, []
+        overrides, errors, index = {}, [], {}
     elif isinstance(contact, Mapping):
-        overrides, errors = dict(contact), []
+        overrides, errors, index = dict(contact), [], {}
     else:
-        overrides, errors = _parse(contact)
+        overrides, errors, index = _parse(contact)
     label = contact if isinstance(contact, (str, Path)) else "contact"
 
     try:
@@ -187,6 +190,17 @@ def apply_contact(
     }
     for name in sorted(set(overrides) - links):
         errors.append(f"link {name!r}: no such link in {usd_path}")
+    with_collision = {
+        _link_name(o)
+        for p in stage.Traverse()
+        if p.HasAPI(UsdPhysics.CollisionAPI) and (o := _owner_link(p))
+    }
+    for name in sorted((set(overrides) & links) - with_collision):
+        where = f"link[{index[name]}].link" if name in index else "link"
+        errors.append(
+            f"{where}: link {name!r} has no collision, "
+            "friction has nowhere to be written"
+        )
     if errors:
         raise ContactError(_format(label, errors))
 
