@@ -12,6 +12,9 @@ measured to work in Isaac Sim (issue #22):
   revolution **per channel** (every emitter fires on each pattern fire, so a
   3D lidar's total is ``samples * channels``, #98); ``reportRateBaseHz`` is
   written with the same value.
+* ``tickRate`` is float, ``fireTimeNs``/``channelId`` are ``uint[]``,
+  ``channelId`` counts from 1, ``azimuthDeg`` is 0 and ``accumulateOutputs``
+  is true, matching the working reference prim (#116).
 * ``fireTimeNs`` is all 0: every emitter fires at the same instant (Isaac
   measurement, #50/#98).
 
@@ -28,7 +31,7 @@ _NS = "omni:sensor:Core:"
 _EMITTER = _NS + "emitterState:s001:"
 _API = "OmniSensorGenericLidarCoreAPI"
 _ARRAYS = ("azimuthDeg", "elevationDeg", "channelId", "fireTimeNs")
-_TICK_RATE_HZ = 10
+_TICK_RATE_HZ = 10.0
 
 
 class LidarError(ValueError):
@@ -91,8 +94,8 @@ def _author_lidar(stage, path, *, azimuths_deg, elevations_deg, scan_rate_hz,
     attr(_NS + "numberOfChannels", Sdf.ValueTypeNames.UInt, num_channels)
     attr(_NS + "nearRangeM", Sdf.ValueTypeNames.Float, float(range_min_m))
     attr(_NS + "farRangeM", Sdf.ValueTypeNames.Float, float(range_max_m))
-    attr(_NS + "accumulateOutputs", Sdf.ValueTypeNames.Bool, False)
-    attr("omni:sensor:tickRate", Sdf.ValueTypeNames.UInt, _TICK_RATE_HZ)
+    attr(_NS + "accumulateOutputs", Sdf.ValueTypeNames.Bool, True)
+    attr("omni:sensor:tickRate", Sdf.ValueTypeNames.Float, _TICK_RATE_HZ)
 
     # All emitters fire together (fireTimeNs == 0): measured in Isaac Sim
     # 6.2.0.1 on a 16-emitter lidar (#50/#98); 2D has one emitter -> [0].
@@ -102,9 +105,9 @@ def _author_lidar(stage, path, *, azimuths_deg, elevations_deg, scan_rate_hz,
     attr(_EMITTER + "elevationDeg", Sdf.ValueTypeNames.FloatArray,
          Vt.FloatArray([float(e) for e in elevations_deg]))
     attr(_EMITTER + "channelId", Sdf.ValueTypeNames.UIntArray,
-         Vt.UIntArray(list(range(n))))
-    attr(_EMITTER + "fireTimeNs", Sdf.ValueTypeNames.UInt64Array,
-         Vt.UInt64Array(fire_ns))
+         Vt.UIntArray(list(range(1, n + 1))))
+    attr(_EMITTER + "fireTimeNs", Sdf.ValueTypeNames.UIntArray,
+         Vt.UIntArray(fire_ns))
     return prim
 
 
@@ -119,7 +122,8 @@ def author_lidar_2d(stage, path, *, samples, scan_rate_hz, min_angle_deg,
     360 deg or within one sample step of it (360 / samples deg, e.g. +-3.14 rad)
     and is written as 360 deg; partial sweeps are rejected rather than silently
     ignored;
-    ``min_angle_deg`` is the emitter start azimuth.
+    the emitter start azimuth is always written as 0 (a full turn is
+    start-independent, #116).
     """
     samples = _pos_int(samples, "samples")
     rate = _pos_int(scan_rate_hz, "scan_rate_hz")
@@ -133,7 +137,7 @@ def author_lidar_2d(stage, path, *, samples, scan_rate_hz, min_angle_deg,
     _check_full_turn(min_angle_deg, max_angle_deg, samples)
     return _author_lidar(
         stage, path,
-        azimuths_deg=[min_angle_deg], elevations_deg=[0.0],
+        azimuths_deg=[0.0], elevations_deg=[0.0],
         scan_rate_hz=rate, firing_rate_hz=samples * rate,
         range_min_m=range_min_m, range_max_m=range_max_m, num_channels=1,
         translation=translation, rpy_deg=rpy_deg)
@@ -153,8 +157,8 @@ def author_lidar_3d(stage, path, *, samples, scan_rate_hz, channels,
     Isaac, #50/#98), so ``patternFiringRateHz = samples * scan_rate_hz``; the
     total is ``samples * channels`` points per revolution.
     The rotary pattern sweeps a full turn, so the horizontal span must be 360
-    deg (or within one sample step of it, #104); ``min_angle_deg`` is the
-    start azimuth of every emitter.
+    deg (or within one sample step of it, #104); the start azimuth of every
+    emitter is written as 0 (#116).
     """
     samples = _pos_int(samples, "samples")
     rate = _pos_int(scan_rate_hz, "scan_rate_hz")
@@ -180,7 +184,7 @@ def author_lidar_3d(stage, path, *, samples, scan_rate_hz, channels,
     elevations = [vertical_min_angle_deg + i * step for i in range(channels)]
     return _author_lidar(
         stage, path,
-        azimuths_deg=[min_angle_deg] * channels, elevations_deg=elevations,
+        azimuths_deg=[0.0] * channels, elevations_deg=elevations,
         scan_rate_hz=rate, firing_rate_hz=samples * rate,
         range_min_m=range_min_m, range_max_m=range_max_m,
         num_channels=channels, translation=translation, rpy_deg=rpy_deg)

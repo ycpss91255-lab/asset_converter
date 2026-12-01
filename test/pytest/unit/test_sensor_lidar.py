@@ -74,19 +74,33 @@ def test_minimal_attribute_set_and_types():
     assert _get(prim, "omni:sensor:Core:nearRangeM") == pytest.approx(0.1)
     assert _get(prim, "omni:sensor:Core:farRangeM") == pytest.approx(30.0)
     assert t["omni:sensor:Core:accumulateOutputs"] == "bool"
+    assert _get(prim, "omni:sensor:Core:accumulateOutputs") is True
     assert t["omni:sensor:Core:emitterState:s001:azimuthDeg"] == "float[]"
     assert t["omni:sensor:Core:emitterState:s001:channelId"] == "uint[]"
-    assert t["omni:sensor:Core:emitterState:s001:fireTimeNs"] == "uint64[]"
-    assert t["omni:sensor:tickRate"] == "uint"
+    assert t["omni:sensor:Core:emitterState:s001:fireTimeNs"] == "uint[]"
+    assert t["omni:sensor:tickRate"] == "float"
+    assert _get(prim, "omni:sensor:tickRate") == pytest.approx(10.0)
+
+
+def test_attribute_value_types_are_sdf_types():
+    # #116: types must match the Isaac schema / working reference prim.
+    prim = _author(_stage())
+    pre = "omni:sensor:Core:emitterState:s001:"
+    assert prim.GetAttribute("omni:sensor:tickRate").GetTypeName() == \
+        Sdf.ValueTypeNames.Float
+    assert prim.GetAttribute(pre + "fireTimeNs").GetTypeName() == \
+        Sdf.ValueTypeNames.UIntArray
+    assert prim.GetAttribute(pre + "channelId").GetTypeName() == \
+        Sdf.ValueTypeNames.UIntArray
 
 
 def test_single_rotating_emitter():
     # Isaac rotary 2D (RPLIDAR style): one emitter, density from firing rate.
     prim = _author(_stage(), min_angle_deg=-180.0, max_angle_deg=180.0)
     pre = "omni:sensor:Core:emitterState:s001:"
-    assert list(_get(prim, pre + "azimuthDeg")) == [-180.0]
+    assert list(_get(prim, pre + "azimuthDeg")) == [0.0]  # #116
     assert list(_get(prim, pre + "fireTimeNs")) == [0]
-    assert list(_get(prim, pre + "channelId")) == [0]
+    assert list(_get(prim, pre + "channelId")) == [1]  # #116: 1-based
 
 
 def test_pose_authored():
@@ -164,7 +178,7 @@ def test_near_full_span_within_one_step_is_a_full_turn(lo, hi):
     prim = _author(_stage(), samples=360, min_angle_deg=lo, max_angle_deg=hi)
     assert _get(prim, "omni:sensor:Core:patternFiringRateHz") == 3600
     assert list(_get(prim, "omni:sensor:Core:emitterState:s001:azimuthDeg")) == \
-        [pytest.approx(lo)]
+        [0.0]  # #116: full turn, start azimuth fixed to 0
 
 
 @pytest.mark.parametrize("hi", [358.9, 361.1])

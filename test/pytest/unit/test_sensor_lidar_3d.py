@@ -1,5 +1,5 @@
 import pytest
-from pxr import Usd, UsdGeom
+from pxr import Sdf, Usd, UsdGeom
 
 from asset_converter.sensors.lidar import (
     LidarError,
@@ -86,6 +86,21 @@ def test_fire_time_ns_all_zero(channels):
     # #98: Isaac measurement - all emitters fire together (fireTimeNs == 0).
     prim = _author(channels=channels)
     assert list(_get(prim, _PRE + "fireTimeNs")) == [0] * channels
+
+
+@pytest.mark.parametrize("channels", [2, 16])
+def test_116_isaac_reference_attrs(channels):
+    # #116/#50: channelId 1..N, azimuth 0, uint[] fireTimeNs, float tickRate,
+    # accumulateOutputs true (measured working in Isaac).
+    prim = _author(channels=channels, min_angle_deg=-180.0, max_angle_deg=180.0)
+    assert list(_get(prim, _PRE + "channelId")) == list(range(1, channels + 1))
+    assert list(_get(prim, _PRE + "azimuthDeg")) == [0.0] * channels
+    assert prim.GetAttribute(_PRE + "fireTimeNs").GetTypeName() == \
+        Sdf.ValueTypeNames.UIntArray
+    assert prim.GetAttribute("omni:sensor:tickRate").GetTypeName() == \
+        Sdf.ValueTypeNames.Float
+    assert _get(prim, "omni:sensor:tickRate") == pytest.approx(10.0)
+    assert _get(prim, "omni:sensor:Core:accumulateOutputs") is True
 
 
 @pytest.mark.parametrize("kw", [
