@@ -61,11 +61,13 @@ def test_elevation_count_equals_channels_and_spread():
 
 def test_firing_rate_formula():
     prim = _author(samples=1800, scan_rate_hz=10, channels=16)
-    assert _get(prim, "omni:sensor:Core:patternFiringRateHz") == 288000
-    assert _get(prim, "omni:sensor:Core:reportRateBaseHz") == 288000
+    # #98: patternFiringRateHz is pattern fires per second (every emitter
+    # fires each time), so points per channel per rev = rate / scanRate.
+    assert _get(prim, "omni:sensor:Core:patternFiringRateHz") == 18000
+    assert _get(prim, "omni:sensor:Core:reportRateBaseHz") == 18000
     assert _get(prim, "omni:sensor:Core:scanRateBaseHz") == 10
     prim2 = _author(samples=360, scan_rate_hz=20, channels=4)
-    assert _get(prim2, "omni:sensor:Core:patternFiringRateHz") == 28800
+    assert _get(prim2, "omni:sensor:Core:patternFiringRateHz") == 7200
 
 
 @pytest.mark.parametrize("kw", [

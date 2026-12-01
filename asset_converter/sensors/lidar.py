@@ -9,7 +9,9 @@ measured to work in Isaac Sim (issue #22):
   every attribute written here.
 * the four ``emitterState:s001:*`` arrays (equal length); without them no data.
 * ``patternFiringRateHz = samples * scanRateBaseHz`` decides samples per
-  revolution; ``reportRateBaseHz`` is written with the same value.
+  revolution **per channel** (every emitter fires on each pattern fire, so a
+  3D lidar's total is ``samples * channels``, #98); ``reportRateBaseHz`` is
+  written with the same value.
 
 ``_author_lidar`` takes explicit emitters and is shared by the 2D and 3D
 entry points;
@@ -135,8 +137,10 @@ def author_lidar_3d(stage, path, *, samples, scan_rate_hz, channels,
     ``channels`` (>= 2) emitters are spread evenly over the vertical FOV
     [vertical_min_angle_deg, vertical_max_angle_deg], so the prim has
     ``channels`` distinct elevations (the 3D rule of #46). ``samples`` is the
-    number of points per channel per revolution; the firing rate covers all
-    emitters: ``patternFiringRateHz = samples * channels * scan_rate_hz``.
+    number of points per channel per revolution. ``patternFiringRateHz`` counts
+    pattern fires per second and every emitter fires on each one (measured in
+    Isaac, #50/#98), so ``patternFiringRateHz = samples * scan_rate_hz``; the
+    total is ``samples * channels`` points per revolution.
     The rotary pattern sweeps a full turn, so the horizontal span must be 360
     deg; ``min_angle_deg`` is the start azimuth of every emitter.
     """
@@ -168,7 +172,7 @@ def author_lidar_3d(stage, path, *, samples, scan_rate_hz, channels,
     return _author_lidar(
         stage, path,
         azimuths_deg=[min_angle_deg] * channels, elevations_deg=elevations,
-        scan_rate_hz=rate, firing_rate_hz=samples * channels * rate,
+        scan_rate_hz=rate, firing_rate_hz=samples * rate,
         range_min_m=range_min_m, range_max_m=range_max_m,
         num_channels=channels, translation=translation, rpy_deg=rpy_deg)
 
