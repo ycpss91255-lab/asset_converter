@@ -1,7 +1,7 @@
 """URDF -> USD conversion wrapper.
 
 Calls urdf-usd-converter with an explicit ``package://`` map, then applies the
-world link rule and the URDF-derived drives.
+world link rule, the URDF-derived drives and the contact friction.
 
 The converter only auto-resolves ``package://`` when the URDF sits inside the
 package tree, and when a mesh cannot be resolved it logs a warning and emits an
@@ -20,6 +20,7 @@ from typing import Mapping
 from pxr import Tf, Usd, UsdGeom
 from urdf_usd_converter import Converter
 
+from asset_converter.contact import apply_contact, load_contact
 from asset_converter.drive import apply_drives
 from asset_converter.preflight import check_urdf
 from asset_converter.world_link import apply_world_link_rule
@@ -76,13 +77,20 @@ def convert_urdf(
     urdf_path: str | Path,
     out_dir: str | Path,
     packages: Mapping[str, str | Path] | None = None,
+    contact: str | Path | None = None,
 ) -> Path:
-    """Convert a URDF and post-process it. Returns the root usda path."""
+    """Convert a URDF and post-process it. Returns the root usda path.
+
+    ``contact`` is an optional config/contact.toml; every link with a
+    collision gets a friction material (1.0 unless the file says otherwise).
+    """
     urdf = Path(urdf_path).resolve()
     out = Path(out_dir).resolve()
     # Raises PreflightError (unwrapped) before the converter can silently
     # degrade; relative package paths resolve against the URDF dir.
     check_urdf(urdf, packages)
+    if contact is not None:
+        load_contact(contact)  # fail on a bad file before converting
     converter = Converter(ros_packages=_ros_packages(packages, urdf.parent))
     try:
         asset = converter.convert(str(urdf), str(out))
@@ -94,4 +102,5 @@ def convert_urdf(
     _check_meshes(urdf, usd_path)
     apply_world_link_rule(urdf, usd_path)
     apply_drives(usd_path)
+    apply_contact(usd_path, contact)
     return usd_path

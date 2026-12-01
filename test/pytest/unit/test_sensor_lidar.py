@@ -1,0 +1,134 @@
+import pytest
+from pxr import Sdf, Usd, UsdGeom
+
+from asset_converter.sensors.lidar import (
+    LidarError,
+    author_lidar_2d,
+    lidar_elevation_count,
+)
+
+_P = "/World/base_link/lidar"
+
+
+_KEEP = []
+
+
+def _stage():
+    stage = Usd.Stage.CreateInMemory()
+    _KEEP.append(stage)  # prims expire with their stage
+    UsdGeom.Xform.Define(stage, "/World")
+    UsdGeom.Xform.Define(stage, "/World/base_link")
+    return stage
+
+
+def _author(stage, **kw):
+    args = dict(samples=360, scan_rate_hz=10, min_angle_deg=0.0,
+                max_angle_deg=360.0, range_min_m=0.1, range_max_m=30.0)
+    args.update(kw)
+    return author_lidar_2d(stage, _P, **args)
+
+
+def _get(prim, name):
+    return prim.GetAttribute(name).Get()
+
+
+def test_type_and_api_schemas():
+    stage = _stage()
+    prim = _author(stage)
+    assert prim.GetTypeName() == "OmniLidar"
+    listop = prim.GetMetadata("apiSchemas")
+    assert list(listop.explicitItems) == ["OmniSensorGenericLidarCoreAPI"]
+
+
+def test_arrays_present_and_equal_length():
+    prim = _author(_stage())
+    names = ("azimuthDeg", "elevationDeg", "channelId", "fireTimeNs")
+    arrays = [_get(prim, f"omni:sensor:Core:emitterState:s001:{n}") for n in names]
+    assert all(a is not None for a in arrays)
+    assert len({len(a) for a in arrays}) == 1
+
+
+def test_firing_rate_formula():
+    prim = _author(_stage(), samples=360, scan_rate_hz=10)
+    assert _get(prim, "omni:sensor:Core:patternFiringRateHz") == 3600
+    assert _get(prim, "omni:sensor:Core:reportRateBaseHz") == 3600
+    assert _get(prim, "omni:sensor:Core:scanRateBaseHz") == 10
+    prim2 = _author(_stage(), samples=720, scan_rate_hz=20)
+    assert _get(prim2, "omni:sensor:Core:patternFiringRateHz") == 14400
+
+
+def test_exactly_one_elevation():
+    prim = _author(_stage())
+    assert set(_get(prim, "omni:sensor:Core:emitterState:s001:elevationDeg")) == {0.0}
+    assert lidar_elevation_count(prim) == 1
+    assert _get(prim, "omni:sensor:Core:numberOfEmitters") == 1
+
+
+def test_minimal_attribute_set_and_types():
+    prim = _author(_stage())
+    t = {a.GetName(): str(a.GetTypeName()) for a in prim.GetAttributes()
+         if a.GetName().startswith(("omni:", "emitterState"))}
+    assert t["omni:sensor:Core:scanType"] == "token"
+    assert _get(prim, "omni:sensor:Core:scanType") == "ROTARY"
+    assert t["omni:sensor:Core:nearRangeM"] == "float"
+    assert _get(prim, "omni:sensor:Core:nearRangeM") == pytest.approx(0.1)
+    assert _get(prim, "omni:sensor:Core:farRangeM") == pytest.approx(30.0)
+    assert t["omni:sensor:Core:accumulateOutputs"] == "bool"
+    assert t["omni:sensor:Core:emitterState:s001:azimuthDeg"] == "float[]"
+    assert t["omni:sensor:Core:emitterState:s001:channelId"] == "uint[]"
+    assert t["omni:sensor:Core:emitterState:s001:fireTimeNs"] == "uint64[]"
+    assert t["omni:sensor:tickRate"] == "uint"
+
+
+def test_single_rotating_emitter():
+    # Isaac rotary 2D (RPLIDAR style): one emitter, density from firing rate.
+    prim = _author(_stage(), min_angle_deg=-180.0, max_angle_deg=180.0)
+    pre = "omni:sensor:Core:emitterState:s001:"
+    assert list(_get(prim, pre + "azimuthDeg")) == [-180.0]
+    assert list(_get(prim, pre + "fireTimeNs")) == [0]
+    assert list(_get(prim, pre + "channelId")) == [0]
+
+
+def test_pose_authored():
+    stage = _stage()
+    prim = author_lidar_2d(stage, _P, samples=8, scan_rate_hz=5,
+                           min_angle_deg=0, max_angle_deg=360,
+                           range_min_m=0.1, range_max_m=5,
+                           translation=(1.0, 2.0, 3.0), rpy_deg=(0, 0, 90))
+    m = UsdGeom.Xformable(prim).GetLocalTransformation()
+    assert tuple(m.ExtractTranslation()) == pytest.approx((1.0, 2.0, 3.0))
+
+
+@pytest.mark.parametrize("kw", [
+    {"samples": 0}, {"samples": -3}, {"samples": 1.5},
+    {"scan_rate_hz": 0}, {"scan_rate_hz": -1}, {"scan_rate_hz": 2.5},
+    {"min_angle_deg": 10.0, "max_angle_deg": 10.0},
+    {"min_angle_deg": 90.0, "max_angle_deg": 0.0},
+    {"min_angle_deg": 0.0, "max_angle_deg": 400.0},
+    {"min_angle_deg": 0.0, "max_angle_deg": 180.0},  # partial sweep unsupported
+    {"range_min_m": -0.1}, {"range_min_m": 5.0, "range_max_m": 5.0},
+    {"range_min_m": 10.0, "range_max_m": 1.0},
+    {"range_max_m": float("nan")},
+])
+def test_invalid_params_rejected(kw):
+    with pytest.raises(LidarError):
+        _author(_stage(), **kw)
+
+
+def test_missing_parent_rejected():
+    with pytest.raises(LidarError):
+        author_lidar_2d(_stage(), "/Nope/lidar", samples=8, scan_rate_hz=5,
+                        min_angle_deg=0, max_angle_deg=360,
+                        range_min_m=0.1, range_max_m=5)
+
+
+def test_checker_detects_missing_api_schema_or_arrays():
+    stage = _stage()
+    prim = _author(stage)
+    prim.ClearMetadata("apiSchemas")
+    with pytest.raises(LidarError):
+        lidar_elevation_count(prim, require_api=True)
+    prim2 = _author(_stage())
+    prim2.RemoveProperty("omni:sensor:Core:emitterState:s001:channelId")
+    with pytest.raises(LidarError):
+        lidar_elevation_count(prim2, require_api=True)
