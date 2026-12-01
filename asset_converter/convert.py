@@ -138,14 +138,14 @@ def convert_urdf(
     # every step succeeded, so a late failure leaves ``out`` as it was.
     stage = Path(tempfile.mkdtemp(prefix=f".{out.name}.", suffix=".tmp", dir=out.parent))
     try:
-        rel = _convert_into(urdf, stage, packages, contact, sensor_list)
+        rel = _convert_into(urdf, stage, packages, contact, drives, sensor_list)
         _publish(stage, out)
     finally:
         shutil.rmtree(stage, ignore_errors=True)
     return out / rel
 
 
-def _convert_into(urdf, stage, packages, contact, sensor_list) -> Path:
+def _convert_into(urdf, stage, packages, contact, drives, sensor_list) -> Path:
     """Convert and post-process inside ``stage``; returns the usda path
     relative to it."""
     converter = Converter(ros_packages=_ros_packages(packages, urdf.parent))

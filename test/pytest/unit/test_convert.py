@@ -401,3 +401,23 @@ def test_success_into_existing_output_dir_keeps_other_files(tmp_path):
     assert usd.exists() and usd.parent == out
     assert (out / "mine.txt").read_text() == "keep"
     assert Usd.Stage.Open(str(usd)).GetDefaultPrim()
+
+
+def test_actuation_step_failure_leaves_no_output(tmp_path, monkeypatch):
+    import asset_converter.convert as conv
+
+    def boom(*a, **k):
+        raise RuntimeError("late failure")
+
+    monkeypatch.setattr(conv, "apply_drives", boom)
+    urdf = tmp_path / "r.urdf"
+    urdf.write_text(_urdf(
+        f'<link name="a">{_INERTIAL}</link><link name="b">{_INERTIAL}</link>'
+        '<joint name="j" type="revolute"><parent link="a"/><child link="b"/>'
+        '<limit lower="-1" upper="1" effort="1" velocity="1"/></joint>'))
+    act = tmp_path / "act.toml"
+    act.write_text('schema_version = "1.0"\n[[joint]]\njoint = "j"\nmode = "position"\n'
+                   'kp_Nm_rad = 100\nkd_Nms_rad = 4\n')
+    with pytest.raises(RuntimeError):
+        convert_urdf(urdf, tmp_path / "out", actuation=act)
+    assert not (tmp_path / "out").exists()
