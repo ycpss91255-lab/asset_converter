@@ -51,7 +51,6 @@ def test_arrays_present_and_equal_length():
 def test_firing_rate_formula():
     prim = _author(_stage(), samples=360, scan_rate_hz=10)
     assert _get(prim, "omni:sensor:Core:patternFiringRateHz") == 3600
-    assert _get(prim, "omni:sensor:Core:reportRateBaseHz") == 3600
     assert _get(prim, "omni:sensor:Core:scanRateBaseHz") == 10
     prim2 = _author(_stage(), samples=720, scan_rate_hz=20)
     assert _get(prim2, "omni:sensor:Core:patternFiringRateHz") == 14400
@@ -192,3 +191,35 @@ def test_tolerance_scales_with_samples():
     _author(_stage(), samples=100, min_angle_deg=0.0, max_angle_deg=357.0)
     with pytest.raises(LidarError):
         _author(_stage(), samples=360, min_angle_deg=0.0, max_angle_deg=357.0)
+
+
+# #118: allow-list of attributes an OmniLidar prim may carry. Source: official
+# schema omni.usd.schema.omni_sensors generatedSchema.usda as listed in the
+# #46 comments (isaac round 1/2 + owner 2026-12-01 "official schema only"),
+# #22 and #108; plus UsdGeom xform attributes. reportRateBaseHz is NOT in the
+# schema (#118).
+_OFFICIAL_ATTRS = {
+    "omni:sensor:Core:scanType",
+    "omni:sensor:Core:scanRateBaseHz",
+    "omni:sensor:Core:patternFiringRateHz",
+    "omni:sensor:Core:numberOfEmitters",
+    "omni:sensor:Core:numberOfChannels",
+    "omni:sensor:Core:nearRangeM",
+    "omni:sensor:Core:farRangeM",
+    "omni:sensor:Core:accumulateOutputs",
+    "omni:sensor:Core:emitterState:s001:azimuthDeg",
+    "omni:sensor:Core:emitterState:s001:elevationDeg",
+    "omni:sensor:Core:emitterState:s001:channelId",
+    "omni:sensor:Core:emitterState:s001:fireTimeNs",
+    "omni:sensor:tickRate",
+    "xformOp:translate",
+    "xformOp:rotateXYZ",
+    "xformOpOrder",
+}
+
+
+def test_118_only_official_schema_attributes():
+    prim = _author(_stage())
+    names = {a.GetName() for a in prim.GetAttributes()}
+    assert names <= _OFFICIAL_ATTRS, sorted(names - _OFFICIAL_ATTRS)
+    assert "omni:sensor:Core:reportRateBaseHz" not in names

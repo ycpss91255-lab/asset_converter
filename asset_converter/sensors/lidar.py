@@ -10,8 +10,8 @@ measured to work in Isaac Sim (issue #22):
 * the four ``emitterState:s001:*`` arrays (equal length); without them no data.
 * ``patternFiringRateHz = samples * scanRateBaseHz`` decides samples per
   revolution **per channel** (every emitter fires on each pattern fire, so a
-  3D lidar's total is ``samples * channels``, #98); ``reportRateBaseHz`` is
-  written with the same value.
+  3D lidar's total is ``samples * channels``, #98). ``reportRateBaseHz`` is not in the
+  official schema and is not written (#118).
 * ``tickRate`` is float, ``fireTimeNs``/``channelId`` are ``uint[]``,
   ``channelId`` counts from 1, ``azimuthDeg`` is 0 and ``accumulateOutputs``
   is true, matching the working reference prim (#116).
@@ -88,7 +88,6 @@ def _author_lidar(stage, path, *, azimuths_deg, elevations_deg, scan_rate_hz,
 
     attr(_NS + "scanType", Sdf.ValueTypeNames.Token, "ROTARY")
     attr(_NS + "scanRateBaseHz", Sdf.ValueTypeNames.UInt, int(scan_rate_hz))
-    attr(_NS + "reportRateBaseHz", Sdf.ValueTypeNames.UInt, int(firing_rate_hz))
     attr(_NS + "patternFiringRateHz", Sdf.ValueTypeNames.UInt, int(firing_rate_hz))
     attr(_NS + "numberOfEmitters", Sdf.ValueTypeNames.UInt, n)
     attr(_NS + "numberOfChannels", Sdf.ValueTypeNames.UInt, num_channels)

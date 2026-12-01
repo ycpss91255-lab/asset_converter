@@ -64,7 +64,6 @@ def test_firing_rate_formula():
     # #98: patternFiringRateHz is pattern fires per second (every emitter
     # fires each time), so points per channel per rev = rate / scanRate.
     assert _get(prim, "omni:sensor:Core:patternFiringRateHz") == 18000
-    assert _get(prim, "omni:sensor:Core:reportRateBaseHz") == 18000
     assert _get(prim, "omni:sensor:Core:scanRateBaseHz") == 10
     prim2 = _author(samples=360, scan_rate_hz=20, channels=4)
     assert _get(prim2, "omni:sensor:Core:patternFiringRateHz") == 7200
@@ -78,7 +77,6 @@ def test_firing_rate_ratio_is_samples_for_any_channels(channels):
     fire = _get(prim, "omni:sensor:Core:patternFiringRateHz")
     scan = _get(prim, "omni:sensor:Core:scanRateBaseHz")
     assert fire / scan == 1800
-    assert _get(prim, "omni:sensor:Core:reportRateBaseHz") == fire
 
 
 @pytest.mark.parametrize("channels", [2, 16])
@@ -146,3 +144,35 @@ def test_near_full_span_within_one_step_is_a_full_turn():
 def test_span_off_by_more_than_one_step_is_rejected():
     with pytest.raises(LidarError, match=r"358\.8"):
         _author(samples=360, min_angle_deg=-179.9, max_angle_deg=178.9)
+
+
+# #118: allow-list of attributes an OmniLidar prim may carry. Source: official
+# schema omni.usd.schema.omni_sensors generatedSchema.usda as listed in the
+# #46 comments (isaac round 1/2 + owner 2026-12-01 "official schema only"),
+# #22 and #108; plus UsdGeom xform attributes. reportRateBaseHz is NOT in the
+# schema (#118).
+_OFFICIAL_ATTRS = {
+    "omni:sensor:Core:scanType",
+    "omni:sensor:Core:scanRateBaseHz",
+    "omni:sensor:Core:patternFiringRateHz",
+    "omni:sensor:Core:numberOfEmitters",
+    "omni:sensor:Core:numberOfChannels",
+    "omni:sensor:Core:nearRangeM",
+    "omni:sensor:Core:farRangeM",
+    "omni:sensor:Core:accumulateOutputs",
+    "omni:sensor:Core:emitterState:s001:azimuthDeg",
+    "omni:sensor:Core:emitterState:s001:elevationDeg",
+    "omni:sensor:Core:emitterState:s001:channelId",
+    "omni:sensor:Core:emitterState:s001:fireTimeNs",
+    "omni:sensor:tickRate",
+    "xformOp:translate",
+    "xformOp:rotateXYZ",
+    "xformOpOrder",
+}
+
+
+def test_118_only_official_schema_attributes():
+    prim = _author()
+    names = {a.GetName() for a in prim.GetAttributes()}
+    assert names <= _OFFICIAL_ATTRS, sorted(names - _OFFICIAL_ATTRS)
+    assert "omni:sensor:Core:reportRateBaseHz" not in names
