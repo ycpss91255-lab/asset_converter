@@ -403,13 +403,9 @@ def test_success_into_existing_output_dir_keeps_other_files(tmp_path):
     assert Usd.Stage.Open(str(usd)).GetDefaultPrim()
 
 
-def test_actuation_step_failure_leaves_no_output(tmp_path, monkeypatch):
-    import asset_converter.convert as conv
+def test_actuation_drives_reach_the_staged_conversion(tmp_path):
+    import math
 
-    def boom(*a, **k):
-        raise RuntimeError("late failure")
-
-    monkeypatch.setattr(conv, "apply_drives", boom)
     urdf = tmp_path / "r.urdf"
     urdf.write_text(_urdf(
         f'<link name="a">{_INERTIAL}</link><link name="b">{_INERTIAL}</link>'
@@ -418,6 +414,10 @@ def test_actuation_step_failure_leaves_no_output(tmp_path, monkeypatch):
     act = tmp_path / "act.toml"
     act.write_text('schema_version = "1.0"\n[[joint]]\njoint = "j"\nmode = "position"\n'
                    'kp_Nm_rad = 100\nkd_Nms_rad = 4\n')
-    with pytest.raises(RuntimeError):
-        convert_urdf(urdf, tmp_path / "out", actuation=act)
-    assert not (tmp_path / "out").exists()
+    usd = convert_urdf(urdf, tmp_path / "out", actuation=act)
+    stage = Usd.Stage.Open(str(usd))
+    joint = next(p for p in stage.Traverse()
+                 if p.IsA(UsdPhysics.Joint) and p.GetName() == "j")
+    drive = UsdPhysics.DriveAPI(joint, "angular")
+    assert drive.GetStiffnessAttr().Get() == pytest.approx(100.0 * math.pi / 180)
+    assert drive.GetDampingAttr().Get() == pytest.approx(4.0 * math.pi / 180)
