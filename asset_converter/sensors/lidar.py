@@ -12,6 +12,8 @@ measured to work in Isaac Sim (issue #22):
   revolution **per channel** (every emitter fires on each pattern fire, so a
   3D lidar's total is ``samples * channels``, #98); ``reportRateBaseHz`` is
   written with the same value.
+* ``fireTimeNs`` is all 0: every emitter fires at the same instant (Isaac
+  measurement, #50/#98).
 
 ``_author_lidar`` takes explicit emitters and is shared by the 2D and 3D
 entry points;
@@ -80,7 +82,9 @@ def _author_lidar(stage, path, *, azimuths_deg, elevations_deg, scan_rate_hz,
     attr(_NS + "accumulateOutputs", Sdf.ValueTypeNames.Bool, False)
     attr("omni:sensor:tickRate", Sdf.ValueTypeNames.UInt, _TICK_RATE_HZ)
 
-    fire_ns = [round(i * 1e9 / firing_rate_hz) for i in range(n)]
+    # All emitters fire together (fireTimeNs == 0): measured in Isaac Sim
+    # 6.2.0.1 on a 16-emitter lidar (#50/#98); 2D has one emitter -> [0].
+    fire_ns = [0] * n
     attr(_EMITTER + "azimuthDeg", Sdf.ValueTypeNames.FloatArray,
          Vt.FloatArray([float(a) for a in azimuths_deg]))
     attr(_EMITTER + "elevationDeg", Sdf.ValueTypeNames.FloatArray,
