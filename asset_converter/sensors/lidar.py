@@ -107,17 +107,14 @@ def author_lidar_2d(stage, path, *, samples, scan_rate_hz, min_angle_deg,
                  (range_min_m, "range_min_m"), (range_max_m, "range_max_m")):
         _finite(v, n)
     span = max_angle_deg - min_angle_deg
-    if span <= 0 or span > 360:
-        raise LidarError(
-            f"angle span must be in (0, 360] deg, got {span!r}")
     if range_min_m < 0:
         raise LidarError(f"range_min_m must be >= 0, got {range_min_m!r}")
     if range_max_m <= range_min_m:
         raise LidarError("range_max_m must be greater than range_min_m")
     if span != 360:
         raise LidarError(
-            f"rotary lidar sweeps a full turn; partial span {span!r} deg "
-            "is not supported")
+            f"rotary lidar sweeps a full turn; angle span must be 360 deg, "
+            f"got {span!r}")
     return _author_lidar(
         stage, path,
         azimuths_deg=[min_angle_deg], elevations_deg=[0.0],
@@ -173,7 +170,7 @@ def author_lidar_3d(stage, path, *, samples, scan_rate_hz, channels,
         num_channels=channels, translation=translation, rpy_deg=rpy_deg)
 
 
-def lidar_elevation_count(prim, require_api=False):
+def lidar_elevation_count(prim, require_api=True):
     """Return the number of distinct elevations (1 -> 2D, >1 -> 3D).
 
     Raises LidarError when the emitter arrays are missing or differ in length,
