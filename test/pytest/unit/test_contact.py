@@ -206,3 +206,31 @@ def test_load_contact_ok(tmp_path):
         '[[link]]\nlink = "a"\nfriction = 2\n[[link]]\nlink = "b"\nfriction = 0.5\n',
     )
     assert load_contact(contact) == {"a": 2.0, "b": 0.5}
+
+
+def test_link_without_collision_is_an_error_not_silently_skipped(tmp_path):
+    contact = _toml(
+        tmp_path,
+        """
+        [[link]]
+        link = "w-1"
+        friction = 0.9
+        [[link]]
+        link = "nocol"
+        friction = 0.5
+        """,
+    )
+    usd = _convert(tmp_path)
+    with pytest.raises(ContactError) as e:
+        apply_contact(usd, contact)
+    msg = str(e.value)
+    assert "link[1].link" in msg and "'nocol'" in msg
+    assert "no collision" in msg
+    with pytest.raises(ContactError, match="no collision"):
+        _convert(tmp_path, contact, out="out2")
+
+
+def test_link_without_collision_in_mapping_is_an_error(tmp_path):
+    usd = _convert(tmp_path)
+    with pytest.raises(ContactError, match="'nocol'.*no collision"):
+        apply_contact(usd, {"nocol": 0.5})

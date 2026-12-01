@@ -10,6 +10,7 @@ written the same way here. The link, or one of its ancestors, must carry
 
 from __future__ import annotations
 
+import math
 from typing import Sequence
 
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics
@@ -35,6 +36,16 @@ def _has_rigid_body(prim: Usd.Prim) -> bool:
     return False
 
 
+def _unit_quaternion(name: str, q: Sequence[float]) -> tuple[float, ...]:
+    """Return ``q`` (w, x, y, z) normalized; reject zero or malformed input."""
+    if len(q) != 4 or not all(math.isfinite(v) for v in q):
+        raise ImuError(f"IMU '{name}': quaternion must be 4 finite numbers, got {tuple(q)}")
+    norm = math.sqrt(sum(v * v for v in q))
+    if norm == 0.0:
+        raise ImuError(f"IMU '{name}': zero quaternion is not a valid orientation")
+    return tuple(v / norm for v in q)
+
+
 def author_imu(
     stage: Usd.Stage,
     link_path: str | Sdf.Path,
@@ -45,10 +56,15 @@ def author_imu(
     """Define ``<link_path>/<name>`` as an ``IsaacImuSensor``.
 
     ``translation`` is (x, y, z) and ``orientation`` a (w, x, y, z)
-    quaternion, both in the link frame. Raises :class:`ImuError` if the link
-    is missing, the target prim already exists, or neither the link nor an
-    ancestor has ``RigidBodyAPI``.
+    quaternion, both in the link frame; a non-unit quaternion is normalized,
+    a zero or non-finite one raises. Raises :class:`ImuError` if the name is
+    not a valid prim name (checked first), the link is missing, neither the
+    link nor an ancestor has ``RigidBodyAPI``, or the target prim already
+    exists.
     """
+    if not Sdf.Path.IsValidIdentifier(name):
+        raise ImuError(f"IMU name '{name}' is not a valid prim name")
+    w, x, y, z = _unit_quaternion(name, orientation)
     link = stage.GetPrimAtPath(link_path)
     if not link:
         raise ImuError(f"IMU '{name}': link prim {link_path} not found")
@@ -58,8 +74,6 @@ def author_imu(
             "RigidBodyAPI; Isaac would never produce data"
         )
     path = link.GetPath().AppendChild(name)
-    if not Sdf.Path.IsValidIdentifier(name):
-        raise ImuError(f"IMU name '{name}' is not a valid prim name")
     if stage.GetPrimAtPath(path):
         raise ImuError(f"IMU '{name}': prim {path} already exists")
 
@@ -70,6 +84,5 @@ def author_imu(
 
     xf = UsdGeom.Xformable(prim)
     xf.AddTranslateOp().Set(Gf.Vec3d(*translation))
-    w, x, y, z = orientation
     xf.AddOrientOp().Set(Gf.Quatf(w, Gf.Vec3f(x, y, z)))
     return prim
