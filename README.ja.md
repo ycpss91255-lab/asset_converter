@@ -14,6 +14,23 @@ ycpss91255-lab/isaac @ c068e3a から抽出。センサー作成コード（Came
 
 シードコードの検証ロジックは `devel-test` の pytest（`test/pytest/unit/test_sensor_validation.py`）でカバーされ、`seed/` に構文エラーがあるとビルドが失敗します。Isaac Sim が必要な部分（`setup_sensor` など）は参考コードであり、機能テストの対象外です。
 
+## 使い方
+
+URDF を階層化 USD モデルに変換します。
+
+```bash
+python -m asset_converter model <robot.urdf> --target isaac -o OUT \
+    [--package NAME=PATH]... \
+    [--actuation config/actuation.toml] \
+    [--sensors config/sensors.toml] \
+    [--contact config/contact.toml]
+```
+
+- `--target` は必須です。`isaac` は変換を実行し、`gazebo` は未実装です（exit 2、出力なし）。
+- `--package NAME=PATH` は `package://NAME` のルートに対応し、繰り返し指定できます。
+- TOML ファイルはすべて任意で、自動検索はしません。
+- 終了コード：`0` 成功、`1` 変換または検証の失敗（メッセージにファイルまたはフィールドを表示、traceback なし、出力は残さない）、`2` 使い方の誤り。
+
 ## メッシュ形式と色
 
 見た目の色を保持するには DAE（COLLADA）メッシュを使用してください。DAE マテリアルの diffuse 色は、バインドされた material として USD に保持され、`.dae` 参照（`package://` を含む）が STL にダウングレードされることはありません。STL には色がないため、色は USD 側で別途適用します。扱うのは diffuse 色のみ（PBR の roughness / metallic は対象外）で、コンバーターはリニア色空間で保存します。

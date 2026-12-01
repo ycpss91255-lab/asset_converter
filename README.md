@@ -14,6 +14,23 @@ See [SOURCE.md](SOURCE.md) for seed file provenance and layer split.
 
 The seed's validation logic is covered by pytest in `devel-test` (`test/pytest/unit/test_sensor_validation.py`), and a syntax error in `seed/` fails the build. The Isaac Sim side (`setup_sensor` etc.) is reference code, not under functional test.
 
+## Usage
+
+Convert a URDF into a layered USD model:
+
+```bash
+python -m asset_converter model <robot.urdf> --target isaac -o OUT \
+    [--package NAME=PATH]... \
+    [--actuation config/actuation.toml] \
+    [--sensors config/sensors.toml] \
+    [--contact config/contact.toml]
+```
+
+- `--target` is required. `isaac` converts; `gazebo` is not implemented yet (exit 2, no output).
+- `--package NAME=PATH` maps a `package://NAME` root and can be repeated.
+- The TOML files are optional and are never searched for automatically.
+- Exit codes: `0` success; `1` conversion or validation failure (message names the file or field, no traceback, no output left behind); `2` usage error.
+
 ## Mesh formats and color
 
 To keep visual color, use DAE (COLLADA) meshes: the DAE material diffuse color is preserved in the USD as a bound material, and `.dae` references (including `package://`) are never downgraded to STL. STL carries no color; apply color on the USD side separately. Only the diffuse color is carried (no PBR roughness / metallic); the converter stores it in linear color space.

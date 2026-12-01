@@ -14,6 +14,23 @@ URDF + TOML 转 USD 转换工具。在官方 urdf-usd-converter 基础上补充�
 
 种子代码的验证逻辑由 `devel-test` 内的 pytest 覆盖（`test/pytest/unit/test_sensor_validation.py`），`seed/` 出现语法错误会让构建失败。需要 Isaac Sim 的部分（`setup_sensor` 等）是参考代码，不在功能测试范围内。
 
+## 用法
+
+将 URDF 转成分层 USD 模型：
+
+```bash
+python -m asset_converter model <robot.urdf> --target isaac -o OUT \
+    [--package NAME=PATH]... \
+    [--actuation config/actuation.toml] \
+    [--sensors config/sensors.toml] \
+    [--contact config/contact.toml]
+```
+
+- `--target` 必填。`isaac` 执行转换；`gazebo` 尚未实现（exit 2，不产生输出）。
+- `--package NAME=PATH` 对应 `package://NAME` 的根目录，可重复。
+- TOML 文件均为可选，不会自动搜索。
+- Exit code：`0` 成功；`1` 转换或验证失败（消息指出文件或字段，不打印 traceback，不留输出）；`2` 用法错误。
+
 ## 网格格式与颜色
 
 要保留视觉颜色请使用 DAE（COLLADA）网格：DAE 材质的 diffuse 颜色会以绑定 material 的形式保留在 USD 中，`.dae` 引用（含 `package://`）不会被降级成 STL。STL 没有颜色，颜色须在 USD 端另外应用。只带 diffuse 颜色（不含 PBR 的 roughness / metallic），转换器以线性色彩空间存储。
