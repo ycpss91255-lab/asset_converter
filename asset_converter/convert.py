@@ -24,6 +24,7 @@ from urdf_usd_converter import Converter
 
 from asset_converter.contact import apply_contact, load_contact
 from asset_converter.drive import apply_drives
+from asset_converter.frontends.actuation import load_actuation
 from asset_converter.frontends.sensors import load_sensors
 from asset_converter.preflight import check_urdf
 from asset_converter.sensors.apply import apply_sensors
@@ -101,12 +102,18 @@ def convert_urdf(
     out_dir: str | Path,
     packages: Mapping[str, str | Path] | None = None,
     contact: str | Path | None = None,
+    actuation: str | Path | None = None,
     sensors: str | Path | None = None,
 ) -> Path:
     """Convert a URDF and post-process it. Returns the root usda path.
 
     ``contact`` is an optional config/contact.toml; every link with a
     collision gets a friction material (1.0 unless the file says otherwise).
+
+    ``actuation`` is an optional config/actuation.toml: listed joints get the
+    drive of their mode, every other non-fixed joint is passive (no DriveAPI).
+    Without it the URDF-derived drives (#21) are kept.
+
     ``sensors`` is an optional config/sensors.toml; its sensors are authored
     under their links (SensorsError, before any output, if the file is bad).
 
@@ -121,6 +128,7 @@ def convert_urdf(
     check_urdf(urdf, packages)
     if contact is not None:
         load_contact(contact)  # fail on a bad file before converting
+    drives = load_actuation(actuation, urdf) if actuation is not None else None
     sensor_list = None
     if sensors is not None:
         links = {e.get("name") for e in ET.parse(str(urdf)).getroot().iter("link")}
@@ -150,7 +158,7 @@ def _convert_into(urdf, stage, packages, contact, sensor_list) -> Path:
         usd_path = stage / usd_path
     _check_meshes(urdf, usd_path)
     apply_world_link_rule(urdf, usd_path)
-    apply_drives(usd_path)
+    apply_drives(usd_path, actuation=drives)
     apply_contact(usd_path, contact)
     if sensor_list is not None:
         apply_sensors(usd_path, sensor_list)

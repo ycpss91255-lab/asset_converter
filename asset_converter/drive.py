@@ -28,6 +28,9 @@ from typing import Literal, Mapping
 
 from pxr import Sdf, Tf, Usd, UsdPhysics
 
+from asset_converter.ir.model import Drive
+from asset_converter.ir.units import per_rad_to_per_deg
+
 DAMPING_ATTR = "newton:damping"
 EFFORT_ATTR = "urdf:limit:effort"
 MIMIC_REL = "newton:mimicJoint"
@@ -121,16 +124,54 @@ def apply_drive(prim: Usd.Prim, params: DriveParams) -> None:
             drive.CreateMaxForceAttr().Set(params.max_force)
 
 
+def params_from_ir(
+    drive: Drive, axis: str, max_force: float | None
+) -> DriveParams | None:
+    """USD drive values for an IR Drive (asset_converter#53-#56), SI per rad in.
+
+    Angular DriveAPI gains are per degree, so rad gains are scaled by pi/180;
+    linear gains are per metre and copied as is. ``max_force`` (URDF effort
+    limit) is passed through. ``passive`` gets no drive (None).
+
+    * velocity: damping = kv, stiffness 0
+    * position: stiffness = kp, damping = kd
+    * effort: stiffness 0, damping 0 (direct force)
+    """
+    if drive.mode == "passive":
+        return None
+
+    def scale(value: float) -> float:
+        return per_rad_to_per_deg(value) if axis == "angular" else value
+
+    if drive.mode == "velocity":
+        return DriveParams(damping=scale(drive.kv_Nms_rad), max_force=max_force)
+    if drive.mode == "position":
+        return DriveParams(
+            stiffness=scale(drive.kp_Nm_rad),
+            damping=scale(drive.kd_Nms_rad),
+            max_force=max_force,
+        )
+    return DriveParams(max_force=max_force)
+
+
 def apply_drives(
     usd_path: str | Path,
     overrides: Mapping[str, DriveParams | Mapping[str, object]] | None = None,
+    actuation: Mapping[str, Drive] | None = None,
 ) -> list[str]:
     """Apply drives to every actuated joint, save edited layers.
 
     ``overrides`` maps URDF joint names to a DriveParams or a dict of
     DriveParams fields, which win over URDF-derived values. Returns the URDF
     names of the driven joints.
+
+    ``actuation`` ({URDF joint: IR Drive}, from config/actuation.toml) replaces
+    the URDF-derived defaults: listed joints get their mode's drive, every
+    other actuated joint is passive (no DriveAPI). Not combinable with
+    ``overrides``. With ``actuation=None`` the URDF defaults (#21) apply.
     """
+    if actuation is not None and overrides:
+        raise DriveError("overrides and actuation cannot be combined")
     try:
         stage = Usd.Stage.Open(str(usd_path))
     except Tf.ErrorException as e:
@@ -143,11 +184,23 @@ def apply_drives(
     for name in overrides:
         if name not in joints:
             raise DriveError(f"override for unknown or non-actuated joint: {name}")
+    if actuation is not None:
+        bad = sorted(set(actuation) - set(joints))
+        if bad:
+            raise DriveError(
+                f"actuation for unknown, fixed or mimic joint(s): {bad}"
+            )
 
     fields = {f.name for f in dataclasses.fields(DriveParams)}
     layers = set()
+    driven = []
     for name, prim in joints.items():
         params = defaults_from_urdf_attrs(prim)
+        if actuation is not None:
+            drive = actuation.get(name, Drive("passive"))
+            params = params_from_ir(drive, drive_axis(prim), params.max_force)
+            if params is None:
+                continue
         ov = overrides.get(name)
         if isinstance(ov, DriveParams):
             params = ov
@@ -157,8 +210,9 @@ def apply_drives(
                 raise DriveError(f"{name}: unknown override field(s) {sorted(bad)}")
             params = dataclasses.replace(params, **ov)
         apply_drive(prim, params)
+        driven.append(name)
         layers.update(s.layer for s in prim.GetPrimStack())
     for layer in layers:
         if layer.dirty:
             layer.Save()
-    return list(joints)
+    return driven
