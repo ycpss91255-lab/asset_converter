@@ -61,11 +61,31 @@ def test_elevation_count_equals_channels_and_spread():
 
 def test_firing_rate_formula():
     prim = _author(samples=1800, scan_rate_hz=10, channels=16)
-    assert _get(prim, "omni:sensor:Core:patternFiringRateHz") == 288000
-    assert _get(prim, "omni:sensor:Core:reportRateBaseHz") == 288000
+    # #98: patternFiringRateHz is pattern fires per second (every emitter
+    # fires each time), so points per channel per rev = rate / scanRate.
+    assert _get(prim, "omni:sensor:Core:patternFiringRateHz") == 18000
+    assert _get(prim, "omni:sensor:Core:reportRateBaseHz") == 18000
     assert _get(prim, "omni:sensor:Core:scanRateBaseHz") == 10
     prim2 = _author(samples=360, scan_rate_hz=20, channels=4)
-    assert _get(prim2, "omni:sensor:Core:patternFiringRateHz") == 28800
+    assert _get(prim2, "omni:sensor:Core:patternFiringRateHz") == 7200
+
+
+@pytest.mark.parametrize("channels", [2, 4, 16, 32])
+def test_firing_rate_ratio_is_samples_for_any_channels(channels):
+    # #98: patternFiringRateHz / scanRateBaseHz == samples, independent of
+    # channels. The old formula (samples * channels * rate) fails this.
+    prim = _author(samples=1800, scan_rate_hz=10, channels=channels)
+    fire = _get(prim, "omni:sensor:Core:patternFiringRateHz")
+    scan = _get(prim, "omni:sensor:Core:scanRateBaseHz")
+    assert fire / scan == 1800
+    assert _get(prim, "omni:sensor:Core:reportRateBaseHz") == fire
+
+
+@pytest.mark.parametrize("channels", [2, 16])
+def test_fire_time_ns_all_zero(channels):
+    # #98: Isaac measurement - all emitters fire together (fireTimeNs == 0).
+    prim = _author(channels=channels)
+    assert list(_get(prim, _PRE + "fireTimeNs")) == [0] * channels
 
 
 @pytest.mark.parametrize("kw", [
