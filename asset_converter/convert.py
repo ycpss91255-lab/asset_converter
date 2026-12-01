@@ -13,6 +13,8 @@ and raises ConvertError when some are missing (second guard).
 
 from __future__ import annotations
 
+import shutil
+import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Mapping
@@ -75,6 +77,25 @@ def _check_meshes(urdf_path: Path, usd_path: Path) -> None:
         )
 
 
+def _publish(stage: Path, out: Path) -> None:
+    """Move the finished staging tree to ``out``.
+
+    A missing ``out`` is replaced by the stage in one rename. An existing
+    ``out`` keeps every file it has; only files of the same name are
+    overwritten.
+    """
+    if not out.exists():
+        stage.replace(out)
+        return
+    for src in sorted(stage.rglob("*")):
+        dst = out / src.relative_to(stage)
+        if src.is_dir():
+            dst.mkdir(parents=True, exist_ok=True)
+        else:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(src), str(dst))
+
+
 def convert_urdf(
     urdf_path: str | Path,
     out_dir: str | Path,
@@ -88,6 +109,10 @@ def convert_urdf(
     collision gets a friction material (1.0 unless the file says otherwise).
     ``sensors`` is an optional config/sensors.toml; its sensors are authored
     under their links (SensorsError, before any output, if the file is bad).
+
+    Any failure leaves ``out_dir`` as it was: the work happens in a staging
+    dir that is published only when every step succeeded. Files already in
+    ``out_dir`` are never deleted (same-named ones are overwritten on success).
     """
     urdf = Path(urdf_path).resolve()
     out = Path(out_dir).resolve()
@@ -100,18 +125,33 @@ def convert_urdf(
     if sensors is not None:
         links = {e.get("name") for e in ET.parse(str(urdf)).getroot().iter("link")}
         sensor_list = load_sensors(sensors, links)  # likewise
+    out.parent.mkdir(parents=True, exist_ok=True)
+    # Everything is built in a sibling staging dir and only published when
+    # every step succeeded, so a late failure leaves ``out`` as it was.
+    stage = Path(tempfile.mkdtemp(prefix=f".{out.name}.", suffix=".tmp", dir=out.parent))
+    try:
+        rel = _convert_into(urdf, stage, packages, contact, sensor_list)
+        _publish(stage, out)
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+    return out / rel
+
+
+def _convert_into(urdf, stage, packages, contact, sensor_list) -> Path:
+    """Convert and post-process inside ``stage``; returns the usda path
+    relative to it."""
     converter = Converter(ros_packages=_ros_packages(packages, urdf.parent))
     try:
-        asset = converter.convert(str(urdf), str(out))
+        asset = converter.convert(str(urdf), str(stage))
     except (ValueError, Tf.ErrorException) as e:
         raise ConvertError(f"cannot convert {urdf}: {e}") from e
     usd_path = Path(asset.path)
     if not usd_path.is_absolute():
-        usd_path = out / usd_path
+        usd_path = stage / usd_path
     _check_meshes(urdf, usd_path)
     apply_world_link_rule(urdf, usd_path)
     apply_drives(usd_path)
     apply_contact(usd_path, contact)
     if sensor_list is not None:
         apply_sensors(usd_path, sensor_list)
-    return usd_path
+    return usd_path.relative_to(stage)
