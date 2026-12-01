@@ -11,8 +11,9 @@ measured to work in Isaac Sim (issue #22):
 * ``patternFiringRateHz = samples * scanRateBaseHz`` decides samples per
   revolution; ``reportRateBaseHz`` is written with the same value.
 
-``_author_lidar`` takes explicit emitters so a 3D variant (#50) can reuse it;
-only the 2D entry point is implemented here.
+``_author_lidar`` takes explicit emitters and is shared by the 2D and 3D
+entry points;
+``author_lidar_3d`` (#50) is the 3D entry point.
 """
 
 import math
@@ -123,6 +124,53 @@ def author_lidar_2d(stage, path, *, samples, scan_rate_hz, min_angle_deg,
         scan_rate_hz=rate, firing_rate_hz=samples * rate,
         range_min_m=range_min_m, range_max_m=range_max_m, num_channels=1,
         translation=translation, rpy_deg=rpy_deg)
+
+
+def author_lidar_3d(stage, path, *, samples, scan_rate_hz, channels,
+                    min_angle_deg, max_angle_deg, vertical_min_angle_deg,
+                    vertical_max_angle_deg, range_min_m, range_max_m,
+                    translation=(0.0, 0.0, 0.0), rpy_deg=(0.0, 0.0, 0.0)):
+    """Author a 3D ``OmniLidar`` prim at ``path`` (one emitter per channel).
+
+    ``channels`` (>= 2) emitters are spread evenly over the vertical FOV
+    [vertical_min_angle_deg, vertical_max_angle_deg], so the prim has
+    ``channels`` distinct elevations (the 3D rule of #46). ``samples`` is the
+    number of points per channel per revolution; the firing rate covers all
+    emitters: ``patternFiringRateHz = samples * channels * scan_rate_hz``.
+    The rotary pattern sweeps a full turn, so the horizontal span must be 360
+    deg; ``min_angle_deg`` is the start azimuth of every emitter.
+    """
+    samples = _pos_int(samples, "samples")
+    rate = _pos_int(scan_rate_hz, "scan_rate_hz")
+    channels = _pos_int(channels, "channels")
+    if channels < 2:
+        raise LidarError(
+            f"channels must be >= 2 for a 3D lidar, got {channels!r}")
+    for v, n in ((min_angle_deg, "min_angle_deg"), (max_angle_deg, "max_angle_deg"),
+                 (vertical_min_angle_deg, "vertical_min_angle_deg"),
+                 (vertical_max_angle_deg, "vertical_max_angle_deg"),
+                 (range_min_m, "range_min_m"), (range_max_m, "range_max_m")):
+        _finite(v, n)
+    if max_angle_deg - min_angle_deg != 360:
+        raise LidarError(
+            "rotary lidar sweeps a full turn; horizontal span must be 360 deg, "
+            f"got {max_angle_deg - min_angle_deg!r}")
+    if not (-90 <= vertical_min_angle_deg < vertical_max_angle_deg <= 90):
+        raise LidarError(
+            "vertical angles must satisfy -90 <= min < max <= 90 deg, got "
+            f"{vertical_min_angle_deg!r}..{vertical_max_angle_deg!r}")
+    if range_min_m < 0:
+        raise LidarError(f"range_min_m must be >= 0, got {range_min_m!r}")
+    if range_max_m <= range_min_m:
+        raise LidarError("range_max_m must be greater than range_min_m")
+    step = (vertical_max_angle_deg - vertical_min_angle_deg) / (channels - 1)
+    elevations = [vertical_min_angle_deg + i * step for i in range(channels)]
+    return _author_lidar(
+        stage, path,
+        azimuths_deg=[min_angle_deg] * channels, elevations_deg=elevations,
+        scan_rate_hz=rate, firing_rate_hz=samples * channels * rate,
+        range_min_m=range_min_m, range_max_m=range_max_m,
+        num_channels=channels, translation=translation, rpy_deg=rpy_deg)
 
 
 def lidar_elevation_count(prim, require_api=False):
