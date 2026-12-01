@@ -330,3 +330,106 @@ def test_imu_on_the_world_link_without_rigid_body_is_an_error(tmp_path):
                          'link = "world"\nupdate_rate_hz = 100\n')
     with pytest.raises(SensorsError, match=r"sensor 'i'.*RigidBodyAPI"):
         convert_urdf(urdf, tmp_path / "out", sensors=toml)
+
+
+def _failing_imu_case(tmp_path):
+    """URDF + sensors.toml that only fail after the converter has written."""
+    urdf = tmp_path / "w.urdf"
+    urdf.write_text(_urdf(
+        '<link name="world"/>'
+        f'<link name="b">{_INERTIAL}</link>'
+        '<joint name="j" type="fixed"><parent link="world"/>'
+        '<child link="b"/></joint>'
+    ))
+    toml = _sensors_file(tmp_path, _SENSORS_TOML.split("[[sensor]]")[0]
+                         + '[[sensor]]\nname = "i"\ntype = "imu"\n'
+                         'link = "world"\nupdate_rate_hz = 100\n')
+    return urdf, toml
+
+
+def _snapshot(root):
+    return sorted((str(p.relative_to(root)), p.read_bytes() if p.is_file() else None)
+                  for p in root.rglob("*"))
+
+
+def test_post_step_failure_leaves_no_output(tmp_path):
+    from asset_converter.frontends.sensors import SensorsError
+
+    urdf, toml = _failing_imu_case(tmp_path)
+    before = _snapshot(tmp_path)
+    with pytest.raises(SensorsError, match="RigidBodyAPI"):
+        convert_urdf(urdf, tmp_path / "out", sensors=toml)
+    assert not (tmp_path / "out").exists()
+    assert _snapshot(tmp_path) == before  # no staging leftovers either
+
+
+def test_post_step_failure_keeps_existing_output_untouched(tmp_path):
+    from asset_converter.frontends.sensors import SensorsError
+
+    urdf, toml = _failing_imu_case(tmp_path)
+    out = tmp_path / "out"
+    (out / "Payload").mkdir(parents=True)
+    (out / "mine.txt").write_text("keep")
+    (out / "Payload" / "Contents.usda").write_text("old")
+    before = _snapshot(tmp_path)
+    with pytest.raises(SensorsError):
+        convert_urdf(urdf, out, sensors=toml)
+    assert _snapshot(tmp_path) == before
+
+
+def test_any_post_step_failure_leaves_no_output(tmp_path, monkeypatch):
+    import asset_converter.convert as conv
+
+    def boom(*a, **k):
+        raise RuntimeError("late failure")
+
+    monkeypatch.setattr(conv, "apply_drives", boom)
+    urdf = tmp_path / "r.urdf"
+    urdf.write_text(_urdf(f'<link name="b">{_INERTIAL}</link>'))
+    with pytest.raises(RuntimeError, match="late failure"):
+        convert_urdf(urdf, tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+
+
+def test_success_into_existing_output_dir_keeps_other_files(tmp_path):
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "mine.txt").write_text("keep")
+    urdf = tmp_path / "r.urdf"
+    urdf.write_text(_urdf(f'<link name="b">{_INERTIAL}</link>'))
+    usd = convert_urdf(urdf, out)
+    assert usd.exists() and usd.parent == out
+    assert (out / "mine.txt").read_text() == "keep"
+    assert Usd.Stage.Open(str(usd)).GetDefaultPrim()
+
+
+def test_actuation_drives_reach_the_staged_conversion(tmp_path):
+    import math
+
+    urdf = tmp_path / "r.urdf"
+    urdf.write_text(_urdf(
+        f'<link name="a">{_INERTIAL}</link><link name="b">{_INERTIAL}</link>'
+        '<joint name="j" type="revolute"><parent link="a"/><child link="b"/>'
+        '<limit lower="-1" upper="1" effort="1" velocity="1"/></joint>'))
+    act = tmp_path / "act.toml"
+    act.write_text('schema_version = "1.0"\n[[joint]]\njoint = "j"\nmode = "position"\n'
+                   'kp_Nm_rad = 100\nkd_Nms_rad = 4\n')
+    usd = convert_urdf(urdf, tmp_path / "out", actuation=act)
+    stage = Usd.Stage.Open(str(usd))
+    joint = next(p for p in stage.Traverse()
+                 if p.IsA(UsdPhysics.Joint) and p.GetName() == "j")
+    drive = UsdPhysics.DriveAPI(joint, "angular")
+    assert drive.GetStiffnessAttr().Get() == pytest.approx(100.0 * math.pi / 180)
+    assert drive.GetDampingAttr().Get() == pytest.approx(4.0 * math.pi / 180)
+
+
+def test_new_output_dir_gets_the_umask_default_mode(tmp_path):
+    import os
+
+    umask = os.umask(0)
+    os.umask(umask)
+    urdf = tmp_path / "r.urdf"
+    urdf.write_text(_urdf(f'<link name="b">{_INERTIAL}</link>'))
+    out = tmp_path / "out"
+    convert_urdf(urdf, out)
+    assert (out.stat().st_mode & 0o777) == (0o777 & ~umask)
