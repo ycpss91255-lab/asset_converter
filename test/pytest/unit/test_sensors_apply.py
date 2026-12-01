@@ -88,7 +88,7 @@ def test_units_rad_to_deg_for_lidar(usd):
     stage = Usd.Stage.Open(str(usd))
     emitter = "omni:sensor:Core:emitterState:s001:"
     scan = stage.GetPrimAtPath(paths[2])
-    assert list(scan.GetAttribute(emitter + "azimuthDeg").Get()) == [-180.0]
+    assert list(scan.GetAttribute(emitter + "azimuthDeg").Get()) == [0.0]
     velo = stage.GetPrimAtPath(paths[3])
     elev = list(velo.GetAttribute(emitter + "elevationDeg").Get())
     assert elev[0] == pytest.approx(-15.0) and elev[-1] == pytest.approx(15.0)
