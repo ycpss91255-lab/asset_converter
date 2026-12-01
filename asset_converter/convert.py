@@ -22,6 +22,7 @@ from urdf_usd_converter import Converter
 
 from asset_converter.contact import apply_contact, load_contact
 from asset_converter.drive import apply_drives
+from asset_converter.frontends.actuation import load_actuation
 from asset_converter.preflight import check_urdf
 from asset_converter.world_link import apply_world_link_rule
 
@@ -78,11 +79,16 @@ def convert_urdf(
     out_dir: str | Path,
     packages: Mapping[str, str | Path] | None = None,
     contact: str | Path | None = None,
+    actuation: str | Path | None = None,
 ) -> Path:
     """Convert a URDF and post-process it. Returns the root usda path.
 
     ``contact`` is an optional config/contact.toml; every link with a
     collision gets a friction material (1.0 unless the file says otherwise).
+
+    ``actuation`` is an optional config/actuation.toml: listed joints get the
+    drive of their mode, every other non-fixed joint is passive (no DriveAPI).
+    Without it the URDF-derived drives (#21) are kept.
     """
     urdf = Path(urdf_path).resolve()
     out = Path(out_dir).resolve()
@@ -91,6 +97,7 @@ def convert_urdf(
     check_urdf(urdf, packages)
     if contact is not None:
         load_contact(contact)  # fail on a bad file before converting
+    drives = load_actuation(actuation, urdf) if actuation is not None else None
     converter = Converter(ros_packages=_ros_packages(packages, urdf.parent))
     try:
         asset = converter.convert(str(urdf), str(out))
@@ -101,6 +108,6 @@ def convert_urdf(
         usd_path = out / usd_path
     _check_meshes(urdf, usd_path)
     apply_world_link_rule(urdf, usd_path)
-    apply_drives(usd_path)
+    apply_drives(usd_path, actuation=drives)
     apply_contact(usd_path, contact)
     return usd_path
