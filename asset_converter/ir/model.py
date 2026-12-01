@@ -1,7 +1,9 @@
 """Robot IR: frozen dataclasses in SI units (m, kg, rad, s). No pxr import.
 
-Drive gains and velocities are stored as SI physical intent (per rad);
-per-degree conversion belongs to the exporter (see units.py).
+Drive gains are stored as SI physical intent (per rad); per-degree
+conversion belongs to the exporter (see units.py). Drive and Sensor field
+names follow the sim_asset config TOML (config/actuation.toml,
+config/sensors.toml; sim_asset#100).
 """
 
 import math
@@ -12,8 +14,12 @@ from asset_converter.ir.errors import IRError
 from asset_converter.ir.units import check_number
 
 JOINT_TYPES = ("fixed", "revolute", "continuous", "prismatic", "floating", "planar")
-DRIVE_MODES = ("velocity", "position", "effort")
-SENSOR_KINDS = ("camera", "lidar", "imu")
+DRIVE_MODES = ("velocity", "position", "effort", "passive")
+SENSOR_TYPES = ("camera", "depth_camera", "2d_lidar", "3d_lidar", "imu")
+
+# PSD checks absorb float rounding (e.g. a tensor computed from meshes that is
+# singular by construction can come out a few ulps negative).
+_PSD_RTOL = 1e-9
 
 
 def _vec(value, n, name):
@@ -69,17 +75,19 @@ class Inertial:
         _set(self, "com", _vec(self.com, 3, "com"))
         ixx, ixy, ixz, iyy, iyz, izz = inertia = _vec(self.inertia, 6, "inertia")
         _set(self, "inertia", inertia)
+        s = max(abs(ixx), abs(iyy), abs(izz))
+        t1, t2, t3 = _PSD_RTOL * s, _PSD_RTOL * s**2, _PSD_RTOL * s**3
         det = (
             ixx * (iyy * izz - iyz * iyz)
             - ixy * (ixy * izz - iyz * ixz)
             + ixz * (ixy * iyz - iyy * ixz)
         )
         if (
-            ixx < 0 or iyy < 0 or izz < 0
-            or ixx * iyy - ixy * ixy < 0
-            or ixx * izz - ixz * ixz < 0
-            or iyy * izz - iyz * iyz < 0
-            or det < 0
+            ixx < -t1 or iyy < -t1 or izz < -t1
+            or ixx * iyy - ixy * ixy < -t2
+            or ixx * izz - ixz * ixz < -t2
+            or iyy * izz - iyz * iyz < -t2
+            or det < -t3
         ):
             raise IRError("inertia", "must be positive semi-definite")
 
@@ -140,35 +148,77 @@ class Joint:
             raise IRError("limit", "must be a JointLimit")
 
 
+def _gain(value, name, positive):
+    """Required gain: finite number, > 0 (or >= 0 when ``positive`` is False)."""
+    value = check_number(value, name)  # rejects None, bool, nan, inf
+    if positive and not value > 0:
+        raise IRError(name, f"must be > 0, got {value}")
+    if value < 0:
+        raise IRError(name, f"must be >= 0, got {value}")
+    return value
+
+
 @dataclass(frozen=True)
 class Drive:
+    """Per-joint drive, as in sim_asset config/actuation.toml (SI, per rad).
+
+    Rotational units; prismatic joints read them as the linear equivalent
+    (N*m -> N, /rad -> /m). Limits and damping come from the URDF, and
+    armature lives in the free ``extras`` block, so neither is a field here.
+
+    - velocity: ``kv_Nms_rad`` > 0 required; no kp / kd.
+    - position: ``kp_Nm_rad`` > 0 and ``kd_Nms_rad`` >= 0 required; no kv.
+    - effort, passive: no gains.
+    """
+
     mode: str
-    stiffness: float = 0.0  # N/m or N*m/rad
-    damping: float = 0.0  # N*s/m or N*m*s/rad
-    max_velocity: float = None  # m/s or rad/s
+    kv_Nms_rad: float = None  # N*m*s/rad or N*s/m
+    kp_Nm_rad: float = None  # N*m/rad or N/m
+    kd_Nms_rad: float = None  # N*m*s/rad or N*s/m
 
     def __post_init__(self):
         if self.mode not in DRIVE_MODES:
             raise IRError("mode", f"must be one of {DRIVE_MODES}, got {self.mode!r}")
-        _set(self, "stiffness", _opt(self.stiffness, "stiffness", nonneg=True))
-        _set(self, "damping", _opt(self.damping, "damping", nonneg=True))
-        _set(self, "max_velocity", _opt(self.max_velocity, "max_velocity", nonneg=True))
+        required = {
+            "velocity": {"kv_Nms_rad": True},
+            "position": {"kp_Nm_rad": True, "kd_Nms_rad": False},
+        }.get(self.mode, {})
+        for name in ("kv_Nms_rad", "kp_Nm_rad", "kd_Nms_rad"):
+            value = getattr(self, name)
+            if name in required:
+                _set(self, name, _gain(value, name, required[name]))
+            elif value is not None:
+                raise IRError(name, f"not allowed for mode {self.mode!r}")
 
 
 @dataclass(frozen=True)
 class Sensor:
+    """Sensor mount, as in sim_asset config/sensors.toml.
+
+    Only the common fields every type shares. The pose is not stored: the
+    URDF owns where ``link`` is. Per-type spec fields (resolution, FOV,
+    range, ...) are added with the per-type slices; until then they travel in
+    the free ``extras`` block, kept as given and not checked.
+    """
+
     name: str
-    kind: str
-    parent: str  # link name
-    pose: Pose = field(default_factory=Pose)
+    type: str
+    link: str
+    update_rate_hz: float
+    extras: dict = field(default_factory=dict, hash=False)
 
     def __post_init__(self):
         _name(self.name, "name")
-        if self.kind not in SENSOR_KINDS:
-            raise IRError("kind", f"must be one of {SENSOR_KINDS}, got {self.kind!r}")
-        _name(self.parent, "parent")
-        if not isinstance(self.pose, Pose):
-            raise IRError("pose", "must be a Pose")
+        if self.type not in SENSOR_TYPES:
+            raise IRError("type", f"must be one of {SENSOR_TYPES}, got {self.type!r}")
+        _name(self.link, "link")
+        rate = check_number(self.update_rate_hz, "update_rate_hz")
+        if not rate > 0:
+            raise IRError("update_rate_hz", f"must be > 0, got {rate}")
+        _set(self, "update_rate_hz", rate)
+        if not isinstance(self.extras, dict):
+            raise IRError("extras", "must be a dict")
+        _set(self, "extras", MappingProxyType(dict(self.extras)))
 
 
 @dataclass(frozen=True)
@@ -177,7 +227,7 @@ class Robot:
     links: tuple
     joints: tuple = ()
     sensors: tuple = ()
-    drives: dict = field(default_factory=dict)  # joint name -> Drive
+    drives: dict = field(default_factory=dict, hash=False)  # joint name -> Drive
 
     def __post_init__(self):
         _name(self.name, "name")
@@ -210,8 +260,8 @@ class Robot:
                 n = parent_of[n]
 
         for s in sensors:
-            if s.parent not in link_names:
-                raise IRError("sensors", f"sensor {s.name!r} references unknown link {s.parent!r}")
+            if s.link not in link_names:
+                raise IRError("sensors", f"sensor {s.name!r} references unknown link {s.link!r}")
         by_name = {j.name: j for j in joints}
         drives = dict(self.drives)
         for jn, d in drives.items():

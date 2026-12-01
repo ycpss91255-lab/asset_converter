@@ -65,6 +65,22 @@ def test_inertial_zero_mass_ok():
     Inertial(mass=0.0, inertia=(0, 0, 0, 0, 0, 0))
 
 
+def test_inertial_psd_tolerates_float_rounding():
+    # singular-but-valid tensors can come out a few ulps negative
+    Inertial(mass=1, inertia=(1, 0, 0, 1, 0, -1e-12))
+    Inertial(mass=1, inertia=(1, 1 + 1e-12, 0, 1, 0, 1))
+    Inertial(mass=1, inertia=(1e-9, 0, 0, 1e-9, 0, 2e-9 - 1e-27))
+
+
+def test_inertial_psd_tolerance_is_not_a_free_pass():
+    with pytest.raises(IRError):
+        Inertial(mass=1, inertia=(1, 0, 0, 1, 0, -1e-3))
+    with pytest.raises(IRError):
+        Inertial(mass=1, inertia=(1, 1.01, 0, 1, 0, 1))
+    with pytest.raises(IRError):
+        Inertial(mass=1, inertia=(-1e-3, 0, 0, 1, 0, 1))
+
+
 def test_inertial_bad_inertia_len_and_nonpositive_definite():
     with pytest.raises(IRError):
         Inertial(mass=1, inertia=(1, 0, 0, 1))
@@ -106,33 +122,124 @@ def test_joint_parent_equals_child_rejected():
         Joint("j", "fixed", "a", "a")
 
 
-@pytest.mark.parametrize("mode", ["velocity", "position", "effort"])
-def test_drive_modes(mode):
-    assert Drive(mode=mode).mode == mode
+NAN = float("nan")
+INF = float("inf")
 
 
-def test_drive_bad_mode_and_negative_gains():
+def test_drive_modes_match_actuation_toml():
+    from asset_converter.ir.model import DRIVE_MODES
+
+    assert DRIVE_MODES == ("velocity", "position", "effort", "passive")
+
+
+@pytest.mark.parametrize("mode", ["effort", "passive"])
+def test_drive_effort_passive_take_no_gains(mode):
+    d = Drive(mode=mode)
+    assert d.kv_Nms_rad is None and d.kp_Nm_rad is None and d.kd_Nms_rad is None
+    for field in ("kv_Nms_rad", "kp_Nm_rad", "kd_Nms_rad"):
+        with pytest.raises(IRError) as e:
+            Drive(mode=mode, **{field: 1.0})
+        assert field in str(e.value)
+
+
+def test_drive_velocity_requires_positive_kv_and_forbids_kp_kd():
+    assert Drive(mode="velocity", kv_Nms_rad=2).kv_Nms_rad == 2.0
+    with pytest.raises(IRError) as e:
+        Drive(mode="velocity")
+    assert "kv_Nms_rad" in str(e.value)
+    with pytest.raises(IRError):
+        Drive(mode="velocity", kv_Nms_rad=0.0)
+    with pytest.raises(IRError):
+        Drive(mode="velocity", kv_Nms_rad=-1.0)
+    for field in ("kp_Nm_rad", "kd_Nms_rad"):
+        with pytest.raises(IRError) as e:
+            Drive(mode="velocity", kv_Nms_rad=1.0, **{field: 1.0})
+        assert field in str(e.value)
+
+
+def test_drive_position_requires_kp_positive_kd_nonnegative():
+    d = Drive(mode="position", kp_Nm_rad=100, kd_Nms_rad=0)
+    assert d.kp_Nm_rad == 100.0 and d.kd_Nms_rad == 0.0
+    with pytest.raises(IRError) as e:
+        Drive(mode="position", kd_Nms_rad=1.0)
+    assert "kp_Nm_rad" in str(e.value)
+    with pytest.raises(IRError) as e:
+        Drive(mode="position", kp_Nm_rad=1.0)
+    assert "kd_Nms_rad" in str(e.value)
+    with pytest.raises(IRError):
+        Drive(mode="position", kp_Nm_rad=0.0, kd_Nms_rad=1.0)
+    with pytest.raises(IRError):
+        Drive(mode="position", kp_Nm_rad=1.0, kd_Nms_rad=-0.1)
+    with pytest.raises(IRError) as e:
+        Drive(mode="position", kp_Nm_rad=1.0, kd_Nms_rad=1.0, kv_Nms_rad=1.0)
+    assert "kv_Nms_rad" in str(e.value)
+
+
+@pytest.mark.parametrize("bad", [None, NAN, INF, -INF, True, "1"])
+@pytest.mark.parametrize(
+    "kwargs, field",
+    [
+        ({"mode": "velocity"}, "kv_Nms_rad"),
+        ({"mode": "position", "kd_Nms_rad": 1.0}, "kp_Nm_rad"),
+        ({"mode": "position", "kp_Nm_rad": 1.0}, "kd_Nms_rad"),
+    ],
+)
+def test_drive_rejects_none_nan_inf_naming_field(bad, kwargs, field):
+    with pytest.raises(IRError) as e:
+        Drive(**{**kwargs, field: bad})
+    assert field in str(e.value)
+
+
+def test_drive_bad_mode():
     with pytest.raises(IRError):
         Drive(mode="torque")
-    with pytest.raises(IRError):
-        Drive(mode="velocity", damping=-1.0)
-    with pytest.raises(IRError):
-        Drive(mode="position", stiffness=-1.0)
 
 
-def test_drive_si_values_stored_as_given():
-    # IR keeps SI (per rad); no per-degree conversion here.
-    d = Drive(mode="position", stiffness=100.0, damping=1.0, max_velocity=10.0)
-    assert d.stiffness == 100.0 and d.max_velocity == 10.0
+def test_drive_old_fields_removed():
+    with pytest.raises(TypeError):
+        Drive(mode="velocity", damping=1.0)
+    with pytest.raises(TypeError):
+        Drive(mode="velocity", kv_Nms_rad=1.0, max_velocity=1.0)
 
 
-def test_sensor_kind_and_parent():
-    s = Sensor("cam", "camera", "base", pose=Pose(xyz=(0, 0, 1)))
-    assert s.kind == "camera"
+def test_sensor_types_match_sim_asset():
+    from asset_converter.ir.model import SENSOR_TYPES
+
+    assert SENSOR_TYPES == ("camera", "depth_camera", "2d_lidar", "3d_lidar", "imu")
+
+
+@pytest.mark.parametrize("t", ["camera", "depth_camera", "2d_lidar", "3d_lidar", "imu"])
+def test_sensor_common_fields(t):
+    s = Sensor("s", t, "base", update_rate_hz=30)
+    assert (s.name, s.type, s.link, s.update_rate_hz) == ("s", t, "base", 30.0)
+    assert dict(s.extras) == {}
+
+
+def test_sensor_validation():
+    with pytest.raises(IRError) as e:
+        Sensor("x", "radar", "base", update_rate_hz=10)
+    assert "type" in str(e.value)
+    with pytest.raises(IRError) as e:
+        Sensor("x", "lidar", "base", update_rate_hz=10)
+    assert "type" in str(e.value)
+    with pytest.raises(IRError) as e:
+        Sensor("x", "imu", "", update_rate_hz=10)
+    assert "link" in str(e.value)
+    for bad in (None, 0, -1.0, NAN, INF, True):
+        with pytest.raises(IRError) as e:
+            Sensor("x", "imu", "base", update_rate_hz=bad)
+        assert "update_rate_hz" in str(e.value)
+    with pytest.raises(TypeError):
+        Sensor("x", "imu", "base", update_rate_hz=1, pose=Pose())
+
+
+def test_sensor_extras_kept_read_only():
+    s = Sensor("s", "imu", "base", update_rate_hz=100, extras={"noise": 0.1})
+    assert s.extras["noise"] == 0.1
+    with pytest.raises(TypeError):
+        s.extras["x"] = 1
     with pytest.raises(IRError):
-        Sensor("x", "radar", "base")
-    with pytest.raises(IRError):
-        Sensor("x", "imu", "")
+        Sensor("s", "imu", "base", update_rate_hz=100, extras=[1])
 
 
 def test_robot_valid_and_frozen():
@@ -167,40 +274,49 @@ def test_robot_must_be_tree():
             links=(Link("a"), Link("b"), Link("c")),
             joints=(Joint("j1", "fixed", "a", "c"), Joint("j2", "fixed", "b", "c")),
         )
-    # cycle
-    with pytest.raises(IRError):
+
+
+def test_robot_cycle_detected_with_single_root():
+    # a is the only root; b <-> c is a detached cycle, every link has <= 1 parent
+    with pytest.raises(IRError) as e:
         _robot(
             links=(Link("a"), Link("b"), Link("c")),
-            joints=(
-                Joint("j1", "fixed", "a", "b"),
-                Joint("j2", "fixed", "b", "c"),
-                Joint("j3", "fixed", "c", "b"),
-            ),
+            joints=(Joint("j2", "fixed", "b", "c"), Joint("j3", "fixed", "c", "b")),
         )
+    assert "cycle" in str(e.value)
 
 
 def test_robot_drive_must_target_existing_non_fixed_joint():
-    r = _robot(drives={"j": Drive(mode="velocity", damping=1.0)})
+    r = _robot(drives={"j": Drive(mode="velocity", kv_Nms_rad=1.0)})
     assert r.drives["j"].mode == "velocity"
     with pytest.raises(IRError) as e:
-        _robot(drives={"nope": Drive(mode="velocity")})
+        _robot(drives={"nope": Drive(mode="passive")})
     assert "nope" in str(e.value)
     fixed = (Joint("f", "fixed", "base", "wheel"),)
     with pytest.raises(IRError):
-        _robot(joints=fixed, drives={"f": Drive(mode="velocity")})
+        _robot(joints=fixed, drives={"f": Drive(mode="passive")})
 
 
 def test_robot_sensor_parent_must_exist():
     with pytest.raises(IRError) as e:
-        _robot(sensors=(Sensor("c", "camera", "ghost"),))
+        _robot(sensors=(Sensor("c", "camera", "ghost", update_rate_hz=10),))
     assert "ghost" in str(e.value)
 
 
 def test_robot_containers_are_immutable():
-    r = _robot(drives={"j": Drive(mode="velocity")})
+    r = _robot(drives={"j": Drive(mode="passive")})
     assert isinstance(r.links, tuple) and isinstance(r.joints, tuple)
     with pytest.raises(TypeError):
         r.drives["x"] = Drive(mode="effort")
+
+
+def test_robot_is_hashable_and_equal_robots_hash_equal():
+    r1 = _robot(drives={"j": Drive(mode="velocity", kv_Nms_rad=1.0)},
+                sensors=(Sensor("c", "imu", "base", update_rate_hz=10, extras={"a": 1}),))
+    r2 = _robot(drives={"j": Drive(mode="velocity", kv_Nms_rad=1.0)},
+                sensors=(Sensor("c", "imu", "base", update_rate_hz=10, extras={"a": 1}),))
+    assert r1 == r2 and hash(r1) == hash(r2)
+    assert len({r1, r2}) == 1
 
 
 def test_robot_requires_name_and_links():
