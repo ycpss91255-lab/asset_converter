@@ -34,6 +34,7 @@ from asset_converter.sensors.camera import author_camera
 from asset_converter.sensors.depth_camera import author_depth_camera
 from asset_converter.sensors.imu import author_imu
 from asset_converter.sensors.lidar import author_lidar_2d, author_lidar_3d
+from asset_converter.usd_layers import defining_target
 
 
 def _deg(rad: float) -> float:
@@ -63,22 +64,6 @@ def _resolve_link(links, sensor: Sensor) -> Usd.Prim:
             + " in the USD"
         )
     return found[0]
-
-
-def _defining_target(prim: Usd.Prim) -> Usd.EditTarget:
-    for spec in prim.GetPrimStack():
-        if spec.specifier == Sdf.SpecifierDef:
-            layer = spec.layer
-            break
-    else:
-        raise SensorsError(f"{prim.GetPath()}: no defining spec")
-    stage = prim.GetStage()
-    if layer in stage.GetLayerStack():
-        return Usd.EditTarget(layer)
-    for node in prim.GetPrimIndex().rootNode.children:
-        if layer in node.layerStack.layers:
-            return Usd.EditTarget(layer, node)
-    raise SensorsError(f"{prim.GetPath()}: cannot target layer {layer.identifier}")
 
 
 def _lidar_angles(spec) -> tuple[float, float]:
@@ -159,7 +144,7 @@ def apply_sensors(usd_path: str | Path, sensors: Iterable[Sensor]) -> list[str]:
 
     paths = []
     for sensor, link in zip(sensors, targets):
-        with Usd.EditContext(stage, _defining_target(link)):
+        with Usd.EditContext(stage, defining_target(link, SensorsError)):
             prim = _author(stage, link, sensor)
         paths.append(str(prim.GetPath()))
     for layer in stage.GetUsedLayers():

@@ -26,10 +26,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Mapping
 
-from pxr import Sdf, Tf, Usd, UsdPhysics
+from pxr import Tf, Usd, UsdPhysics
 
 from asset_converter.ir.model import Drive
 from asset_converter.ir.units import per_rad_to_per_deg
+from asset_converter.usd_layers import defining_target
 
 DAMPING_ATTR = "newton:damping"
 EFFORT_ATTR = "urdf:limit:effort"
@@ -88,34 +89,13 @@ def defaults_from_urdf_attrs(prim: Usd.Prim) -> DriveParams:
     )
 
 
-def _defining_target(prim: Usd.Prim) -> Usd.EditTarget:
-    """Edit target for the layer that defines the joint (e.g. Physics payload).
-
-    That layer is not in the stage's local layer stack, so the target is
-    built from the prim index node that contributes it.
-    """
-    for spec in prim.GetPrimStack():
-        if spec.specifier == Sdf.SpecifierDef:
-            layer = spec.layer
-            break
-    else:
-        raise DriveError(f"{prim.GetPath()}: no defining spec")
-    stage = prim.GetStage()
-    if layer in stage.GetLayerStack():
-        return Usd.EditTarget(layer)
-    for node in prim.GetPrimIndex().rootNode.children:
-        if layer in node.layerStack.layers:
-            return Usd.EditTarget(layer, node)
-    raise DriveError(f"{prim.GetPath()}: cannot target layer {layer.identifier}")
-
-
 def apply_drive(prim: Usd.Prim, params: DriveParams) -> None:
     """Write DriveAPI on one joint, into the layer that defines it. Idempotent."""
     axis = drive_axis(prim)
     if axis is None:
         raise DriveError(f"{urdf_joint_name(prim)}: joint gets no drive")
     _validate(params, urdf_joint_name(prim))
-    with Usd.EditContext(prim.GetStage(), _defining_target(prim)):
+    with Usd.EditContext(prim.GetStage(), defining_target(prim, DriveError)):
         drive = UsdPhysics.DriveAPI.Apply(prim, axis)
         drive.CreateTypeAttr().Set(params.drive_type)
         drive.CreateStiffnessAttr().Set(params.stiffness)

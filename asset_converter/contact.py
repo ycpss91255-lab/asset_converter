@@ -34,6 +34,8 @@ from typing import Mapping
 
 from pxr import Tf, Usd, UsdPhysics, UsdShade
 
+from asset_converter.usd_layers import edit_target_for_layer
+
 SCHEMA_VERSION = "1.0"
 DEFAULT_FRICTION = 1.0
 WORLD_LINK = "world"
@@ -140,21 +142,12 @@ def _owner_link(prim: Usd.Prim) -> Usd.Prim | None:
     return None
 
 
-def _layer_target(prim: Usd.Prim) -> Usd.EditTarget:
+def _strongest_target(prim: Usd.Prim) -> Usd.EditTarget:
     """Edit target for the strongest layer with an opinion on the prim.
 
-    For converter output that is Payload/Physics.usda, which is a sublayer of
-    a payload and so not in the stage's local layer stack; the target is built
-    from the prim index node that contributes it (as in drive.py).
+    For converter output that is Payload/Physics.usda (see usd_layers).
     """
-    layer = prim.GetPrimStack()[0].layer
-    stage = prim.GetStage()
-    if layer in stage.GetLayerStack():
-        return Usd.EditTarget(layer)
-    for node in prim.GetPrimIndex().rootNode.children:
-        if layer in node.layerStack.layers:
-            return Usd.EditTarget(layer, node)
-    raise ContactError(f"{prim.GetPath()}: cannot target layer {layer.identifier}")
+    return edit_target_for_layer(prim, prim.GetPrimStack()[0].layer, ContactError)
 
 
 def _material_name(friction: float) -> str:
@@ -219,11 +212,11 @@ def apply_contact(
         raise ContactError(f"{usd_path}: no defaultPrim")
 
     materials: dict[float, UsdShade.Material] = {}
-    with Usd.EditContext(stage, _layer_target(collisions[0][0])):
+    with Usd.EditContext(stage, _strongest_target(collisions[0][0])):
         stage.DefinePrim(root.GetPath().AppendChild(MATERIALS_SCOPE), "Scope")
     for prim, link in collisions:
         friction = overrides.get(link, DEFAULT_FRICTION)
-        with Usd.EditContext(stage, _layer_target(prim)):
+        with Usd.EditContext(stage, _strongest_target(prim)):
             if friction not in materials:
                 path = root.GetPath().AppendPath(
                     f"{MATERIALS_SCOPE}/{_material_name(friction)}"
