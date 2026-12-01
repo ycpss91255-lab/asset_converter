@@ -121,3 +121,13 @@ def test_checker_rejects_missing_api_or_arrays():
     prim2.RemoveProperty(_PRE + "elevationDeg")
     with pytest.raises(LidarError):
         lidar_elevation_count(prim2, require_api=True)
+
+
+def test_near_full_span_within_one_step_is_a_full_turn():
+    prim = _author(samples=360, min_angle_deg=-179.9, max_angle_deg=179.9)
+    assert prim.GetAttribute("omni:sensor:Core:patternFiringRateHz").Get() == 3600
+
+
+def test_span_off_by_more_than_one_step_is_rejected():
+    with pytest.raises(LidarError, match=r"358\.8"):
+        _author(samples=360, min_angle_deg=-179.9, max_angle_deg=178.9)

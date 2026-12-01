@@ -152,3 +152,29 @@ def test_checker_requires_api_schema_by_default():
         lidar_elevation_count(prim)
     # opting out still allows reading a prim without the schema
     assert lidar_elevation_count(prim, require_api=False) == 1
+
+
+@pytest.mark.parametrize("lo,hi", [
+    (-180.0, 180.0),
+    (-3.14 * 57.29577951308232, 3.14 * 57.29577951308232),  # +-3.14 rad
+    (0.0, 359.5),   # short by 0.5 deg < one 1-deg step
+    (0.0, 360.5),   # over by 0.5 deg < one step
+])
+def test_near_full_span_within_one_step_is_a_full_turn(lo, hi):
+    prim = _author(_stage(), samples=360, min_angle_deg=lo, max_angle_deg=hi)
+    assert _get(prim, "omni:sensor:Core:patternFiringRateHz") == 3600
+    assert list(_get(prim, "omni:sensor:Core:emitterState:s001:azimuthDeg")) == \
+        [pytest.approx(lo)]
+
+
+@pytest.mark.parametrize("hi", [358.9, 361.1])
+def test_span_off_by_more_than_one_step_is_rejected_with_the_range(hi):
+    with pytest.raises(LidarError, match=r"358\.9|361\.1"):
+        _author(_stage(), samples=360, min_angle_deg=0.0, max_angle_deg=hi)
+
+
+def test_tolerance_scales_with_samples():
+    # 3 deg short is within one step of 360/100 = 3.6 deg, not of 1 deg
+    _author(_stage(), samples=100, min_angle_deg=0.0, max_angle_deg=357.0)
+    with pytest.raises(LidarError):
+        _author(_stage(), samples=360, min_angle_deg=0.0, max_angle_deg=357.0)

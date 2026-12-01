@@ -149,9 +149,20 @@ def test_failure_in_a_later_sensor_leaves_files_untouched(usd):
 
 
 def test_partial_sweep_lidar_is_reported_with_the_sensor_name(usd):
-    spec = dict(_L2_SPEC, min_angle_rad=-3.14, max_angle_rad=3.14)
-    with pytest.raises(SensorsError, match=r"sensor 'scan'.*360"):
+    spec = dict(_L2_SPEC, min_angle_rad=-math.radians(135),
+                max_angle_rad=math.radians(135))
+    with pytest.raises(SensorsError, match=r"sensor 'scan'.*360.*270"):
         apply_sensors(usd, [Sensor("scan", "2d_lidar", "base_link", 10, spec=spec)])
+
+
+@pytest.mark.parametrize("typ,extra", [
+    ("2d_lidar", {}),
+    ("3d_lidar", dict(channels=4, vertical_min_angle_rad=-0.2,
+                      vertical_max_angle_rad=0.2)),
+])
+def test_pm_3_14_lidar_is_accepted_as_full_turn(usd, typ, extra):
+    spec = dict(_L2_SPEC, min_angle_rad=-3.14, max_angle_rad=3.14, **extra)
+    apply_sensors(usd, [Sensor("scan", typ, "base_link", 10, spec=spec)])
 
 
 def test_applying_twice_is_an_error_not_a_silent_overwrite(usd):
