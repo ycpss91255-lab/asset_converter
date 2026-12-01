@@ -35,8 +35,6 @@ from asset_converter.sensors.depth_camera import author_depth_camera
 from asset_converter.sensors.imu import author_imu
 from asset_converter.sensors.lidar import author_lidar_2d, author_lidar_3d
 
-_FULL_TURN_TOL_RAD = 1e-6
-
 
 def _deg(rad: float) -> float:
     return round(math.degrees(rad), 9)
@@ -84,10 +82,7 @@ def _defining_target(prim: Usd.Prim) -> Usd.EditTarget:
 
 
 def _lidar_angles(spec) -> tuple[float, float]:
-    lo, hi = _deg(spec["min_angle_rad"]), _deg(spec["max_angle_rad"])
-    if abs(spec["max_angle_rad"] - spec["min_angle_rad"] - 2 * math.pi) < _FULL_TURN_TOL_RAD:
-        hi = lo + 360.0  # full turn: absorb float rounding, the writer wants 360
-    return lo, hi
+    return _deg(spec["min_angle_rad"]), _deg(spec["max_angle_rad"])
 
 
 def _author(stage: Usd.Stage, link: Usd.Prim, sensor: Sensor) -> Usd.Prim:

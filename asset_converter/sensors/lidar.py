@@ -49,6 +49,18 @@ def _pos_int(value, name):
     return int(value)
 
 
+def _check_full_turn(min_angle_deg, max_angle_deg, samples):
+    """Accept a horizontal span within one sample step (360 / samples deg) of
+    360 as a full turn (Gazebo's +-pi / +-3.14 idiom, #104); reject the rest."""
+    span = max_angle_deg - min_angle_deg
+    if abs(span - 360) >= 360 / samples:
+        raise LidarError(
+            f"rotary lidar sweeps a full turn; angle span must be 360 deg "
+            f"(within one sample step, {360 / samples:g} deg), got {span:g} deg "
+            f"({min_angle_deg:g}..{max_angle_deg:g}); partial sweeps are not "
+            f"supported yet")
+
+
 def _author_lidar(stage, path, *, azimuths_deg, elevations_deg, scan_rate_hz,
                   firing_rate_hz, range_min_m, range_max_m, num_channels,
                   translation=(0.0, 0.0, 0.0), rpy_deg=(0.0, 0.0, 0.0)):
@@ -104,7 +116,9 @@ def author_lidar_2d(stage, path, *, samples, scan_rate_hz, min_angle_deg,
     Mirrors Isaac's rotary 2D lidar (RPLIDAR style): ONE emitter at elevation 0
     that rotates; points per revolution = patternFiringRateHz / scanRateBaseHz.
     The rotary pattern always sweeps a full turn, so the angle span must be
-    360 deg (partial sweeps are rejected rather than silently ignored);
+    360 deg or within one sample step of it (360 / samples deg, e.g. +-3.14 rad)
+    and is written as 360 deg; partial sweeps are rejected rather than silently
+    ignored;
     ``min_angle_deg`` is the emitter start azimuth.
     """
     samples = _pos_int(samples, "samples")
@@ -112,15 +126,11 @@ def author_lidar_2d(stage, path, *, samples, scan_rate_hz, min_angle_deg,
     for v, n in ((min_angle_deg, "min_angle_deg"), (max_angle_deg, "max_angle_deg"),
                  (range_min_m, "range_min_m"), (range_max_m, "range_max_m")):
         _finite(v, n)
-    span = max_angle_deg - min_angle_deg
     if range_min_m < 0:
         raise LidarError(f"range_min_m must be >= 0, got {range_min_m!r}")
     if range_max_m <= range_min_m:
         raise LidarError("range_max_m must be greater than range_min_m")
-    if span != 360:
-        raise LidarError(
-            f"rotary lidar sweeps a full turn; angle span must be 360 deg, "
-            f"got {span!r}")
+    _check_full_turn(min_angle_deg, max_angle_deg, samples)
     return _author_lidar(
         stage, path,
         azimuths_deg=[min_angle_deg], elevations_deg=[0.0],
@@ -143,7 +153,8 @@ def author_lidar_3d(stage, path, *, samples, scan_rate_hz, channels,
     Isaac, #50/#98), so ``patternFiringRateHz = samples * scan_rate_hz``; the
     total is ``samples * channels`` points per revolution.
     The rotary pattern sweeps a full turn, so the horizontal span must be 360
-    deg; ``min_angle_deg`` is the start azimuth of every emitter.
+    deg (or within one sample step of it, #104); ``min_angle_deg`` is the
+    start azimuth of every emitter.
     """
     samples = _pos_int(samples, "samples")
     rate = _pos_int(scan_rate_hz, "scan_rate_hz")
@@ -156,10 +167,7 @@ def author_lidar_3d(stage, path, *, samples, scan_rate_hz, channels,
                  (vertical_max_angle_deg, "vertical_max_angle_deg"),
                  (range_min_m, "range_min_m"), (range_max_m, "range_max_m")):
         _finite(v, n)
-    if max_angle_deg - min_angle_deg != 360:
-        raise LidarError(
-            "rotary lidar sweeps a full turn; horizontal span must be 360 deg, "
-            f"got {max_angle_deg - min_angle_deg!r}")
+    _check_full_turn(min_angle_deg, max_angle_deg, samples)
     if not (-90 <= vertical_min_angle_deg < vertical_max_angle_deg <= 90):
         raise LidarError(
             "vertical angles must satisfy -90 <= min < max <= 90 deg, got "
