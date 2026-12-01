@@ -45,10 +45,13 @@ def author_imu(
     """Define ``<link_path>/<name>`` as an ``IsaacImuSensor``.
 
     ``translation`` is (x, y, z) and ``orientation`` a (w, x, y, z)
-    quaternion, both in the link frame. Raises :class:`ImuError` if the link
-    is missing, the target prim already exists, or neither the link nor an
-    ancestor has ``RigidBodyAPI``.
+    quaternion, both in the link frame. Raises :class:`ImuError` if the name is
+    not a valid prim name (checked first), the link is missing, neither the
+    link nor an ancestor has ``RigidBodyAPI``, or the target prim already
+    exists.
     """
+    if not Sdf.Path.IsValidIdentifier(name):
+        raise ImuError(f"IMU name '{name}' is not a valid prim name")
     link = stage.GetPrimAtPath(link_path)
     if not link:
         raise ImuError(f"IMU '{name}': link prim {link_path} not found")
@@ -58,8 +61,6 @@ def author_imu(
             "RigidBodyAPI; Isaac would never produce data"
         )
     path = link.GetPath().AppendChild(name)
-    if not Sdf.Path.IsValidIdentifier(name):
-        raise ImuError(f"IMU name '{name}' is not a valid prim name")
     if stage.GetPrimAtPath(path):
         raise ImuError(f"IMU '{name}': prim {path} already exists")
 

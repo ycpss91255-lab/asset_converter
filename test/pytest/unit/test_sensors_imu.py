@@ -60,3 +60,18 @@ def test_existing_prim_raises():
     author_imu(stage, "/robot/base", "imu0")
     with pytest.raises(ImuError, match="exists"):
         author_imu(stage, "/robot/base", "imu0")
+
+
+@pytest.mark.parametrize("bad", ["a/b", "1x", "", "a b", "a.b"])
+def test_invalid_name_raises(bad):
+    stage = _stage()
+    with pytest.raises(ImuError, match="valid prim name"):
+        author_imu(stage, "/robot/base", bad)
+
+
+def test_invalid_name_checked_before_rigid_body_and_link():
+    # name is the cheapest check, so it must win over the other errors
+    with pytest.raises(ImuError, match="valid prim name"):
+        author_imu(_stage(rigid_on=None), "/robot/base", "1x")
+    with pytest.raises(ImuError, match="valid prim name"):
+        author_imu(_stage(), "/nope", "a/b")
