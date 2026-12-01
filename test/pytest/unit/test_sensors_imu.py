@@ -75,3 +75,29 @@ def test_invalid_name_checked_before_rigid_body_and_link():
         author_imu(_stage(rigid_on=None), "/robot/base", "1x")
     with pytest.raises(ImuError, match="valid prim name"):
         author_imu(_stage(), "/nope", "a/b")
+
+
+@pytest.mark.parametrize("bad", [(0, 0, 0, 0), (0.0, 0.0, 0.0, 0.0)])
+def test_zero_quaternion_raises(bad):
+    stage = _stage()
+    with pytest.raises(ImuError, match="quaternion"):
+        author_imu(stage, "/robot/base", "imu0", orientation=bad)
+    assert not stage.GetPrimAtPath("/robot/base/imu0")
+
+
+@pytest.mark.parametrize("bad", [(1, 0, 0), (1, 0, 0, 0, 0),
+                                 (float("nan"), 0, 0, 0),
+                                 (float("inf"), 0, 0, 0)])
+def test_malformed_quaternion_raises(bad):
+    with pytest.raises(ImuError, match="quaternion"):
+        author_imu(_stage(), "/robot/base", "imu0", orientation=bad)
+
+
+def test_non_unit_quaternion_is_normalized():
+    stage = _stage()
+    prim = author_imu(stage, "/robot/base", "imu0", orientation=(2, 0, 0, 0))
+    assert prim.GetAttribute("xformOp:orient").Get() == Gf.Quatf(1, 0, 0, 0)
+    prim = author_imu(stage, "/robot/base", "imu1", orientation=(1, 1, 1, 1))
+    q = prim.GetAttribute("xformOp:orient").Get()
+    assert q.GetReal() == pytest.approx(0.5)
+    assert q.GetImaginary() == Gf.Vec3f(0.5, 0.5, 0.5)
