@@ -1,5 +1,5 @@
 import pytest
-from pxr import Sdf, Usd, UsdGeom
+from pxr import Gf, Sdf, Usd, UsdGeom, Vt
 
 from asset_converter.sensors.lidar import (
     LidarError,
@@ -97,6 +97,9 @@ def test_pose_authored():
                            translation=(1.0, 2.0, 3.0), rpy_deg=(0, 0, 90))
     m = UsdGeom.Xformable(prim).GetLocalTransformation()
     assert tuple(m.ExtractTranslation()) == pytest.approx((1.0, 2.0, 3.0))
+    # rpy (0, 0, 90): local +X maps to world +Y (rotation about Z)
+    x_axis = m.TransformDir(Gf.Vec3d(1, 0, 0))
+    assert tuple(x_axis) == pytest.approx((0.0, 1.0, 0.0), abs=1e-6)
 
 
 @pytest.mark.parametrize("kw", [
@@ -132,3 +135,20 @@ def test_checker_detects_missing_api_schema_or_arrays():
     prim2.RemoveProperty("omni:sensor:Core:emitterState:s001:channelId")
     with pytest.raises(LidarError):
         lidar_elevation_count(prim2, require_api=True)
+
+
+def test_checker_rejects_unequal_array_lengths():
+    prim = _author(_stage())
+    prim.GetAttribute("omni:sensor:Core:emitterState:s001:azimuthDeg").Set(
+        Vt.FloatArray([0.0, 1.0]))
+    with pytest.raises(LidarError, match="differ in length"):
+        lidar_elevation_count(prim)
+
+
+def test_checker_requires_api_schema_by_default():
+    prim = _author(_stage())
+    prim.ClearMetadata("apiSchemas")
+    with pytest.raises(LidarError, match="apiSchemas"):
+        lidar_elevation_count(prim)
+    # opting out still allows reading a prim without the schema
+    assert lidar_elevation_count(prim, require_api=False) == 1
