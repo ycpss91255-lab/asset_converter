@@ -183,3 +183,150 @@ def test_every_output_layer_authors_z_up_and_meter_units(tmp_path):
         assert UsdGeom.GetStageUpAxis(stage) == UsdGeom.Tokens.z, path
         assert UsdGeom.GetStageMetersPerUnit(stage) == 1, path
     assert out in _output_layers(tmp_path / "out")
+
+
+def _sensors_urdf(tmp_path):
+    box = '<geometry><box size="1 1 1"/></geometry>'
+    urdf = tmp_path / "s.urdf"
+    urdf.write_text(_urdf(
+        f'<link name="base_link">{_INERTIAL}<visual>{box}</visual>'
+        f"<collision>{box}</collision></link>"
+        f'<link name="top">{_INERTIAL}<visual>{box}</visual></link>'
+        '<joint name="j" type="fixed"><parent link="base_link"/>'
+        '<child link="top"/></joint>'
+    ))
+    return urdf
+
+
+_SENSORS_TOML = """\
+schema_version = "1.0"
+
+[[sensor]]
+name = "cam"
+type = "camera"
+link = "top"
+update_rate_hz = 30
+width_px = 640
+height_px = 480
+horizontal_fov_rad = 1.0
+clip_near_m = 0.03
+clip_far_m = 100
+
+[[sensor]]
+name = "depth"
+type = "depth_camera"
+link = "top"
+update_rate_hz = 30
+width_px = 640
+height_px = 480
+horizontal_fov_rad = 1.0
+clip_near_m = 0.03
+clip_far_m = 100
+depth_min_m = 0.6
+depth_max_m = 6.0
+
+[[sensor]]
+name = "scan"
+type = "2d_lidar"
+link = "base_link"
+update_rate_hz = 10
+samples = 360
+min_angle_rad = -3.141592653589793
+max_angle_rad = 3.141592653589793
+range_min_m = 0.1
+range_max_m = 12
+
+[[sensor]]
+name = "velo"
+type = "3d_lidar"
+link = "base_link"
+update_rate_hz = 10
+samples = 1800
+min_angle_rad = -3.141592653589793
+max_angle_rad = 3.141592653589793
+range_min_m = 0.1
+range_max_m = 30
+channels = 16
+vertical_min_angle_rad = -0.2617993877991494
+vertical_max_angle_rad = 0.2617993877991494
+
+[[sensor]]
+name = "imu0"
+type = "imu"
+link = "base_link"
+update_rate_hz = 200
+[sensor.extras]
+noise = 0.1
+"""
+
+
+def _sensors_file(tmp_path, text=_SENSORS_TOML):
+    p = tmp_path / "sensors.toml"
+    p.write_text(text)
+    return p
+
+
+def test_sensors_toml_is_authored_with_the_five_types(tmp_path):
+    from asset_converter.sensors.depth_camera import is_depth_camera
+    from asset_converter.sensors.lidar import lidar_elevation_count
+
+    out = convert_urdf(_sensors_urdf(tmp_path), tmp_path / "out",
+                       sensors=_sensors_file(tmp_path))
+    stage = Usd.Stage.Open(str(out))
+    by_name = {p.GetName(): p for p in stage.Traverse()
+               if p.GetName() in ("cam", "depth", "scan", "velo", "imu0")}
+    assert set(by_name) == {"cam", "depth", "scan", "velo", "imu0"}
+    assert by_name["cam"].GetParent().GetName() == "top"
+    assert by_name["scan"].GetParent().GetName() == "base_link"
+    assert not is_depth_camera(by_name["cam"])
+    assert is_depth_camera(by_name["depth"])
+    assert lidar_elevation_count(by_name["scan"]) == 1
+    assert lidar_elevation_count(by_name["velo"]) == 16
+    assert by_name["imu0"].GetTypeName() == "IsaacImuSensor"
+
+
+def test_without_sensors_nothing_is_added(tmp_path):
+    out = convert_urdf(_sensors_urdf(tmp_path), tmp_path / "out")
+    stage = Usd.Stage.Open(str(out))
+    assert not [p for p in stage.Traverse() if p.GetTypeName() == "Camera"]
+
+
+def test_same_input_gives_byte_identical_output(tmp_path):
+    urdf, toml = _sensors_urdf(tmp_path), _sensors_file(tmp_path)
+    a = convert_urdf(urdf, tmp_path / "a", sensors=toml)
+    b = convert_urdf(urdf, tmp_path / "b", sensors=toml)
+    files_a = sorted(p.relative_to(a.parent) for p in a.parent.rglob("*") if p.is_file())
+    files_b = sorted(p.relative_to(b.parent) for p in b.parent.rglob("*") if p.is_file())
+    assert files_a == files_b and len(files_a) >= 4
+    for rel in files_a:
+        assert (a.parent / rel).read_bytes() == (b.parent / rel).read_bytes(), rel
+
+
+def test_bad_sensors_toml_fails_before_any_output(tmp_path):
+    from asset_converter.frontends.sensors import SensorsError
+
+    toml = _sensors_file(
+        tmp_path, _SENSORS_TOML.replace('link = "top"', 'link = "ghost"', 1)
+        .replace("width_px = 640", 'width_px = "x"', 1))
+    with pytest.raises(SensorsError) as e:
+        convert_urdf(_sensors_urdf(tmp_path), tmp_path / "out", sensors=toml)
+    assert "'ghost' is not a link of the URDF" in str(e.value)
+    assert "width_px" in str(e.value)
+    assert not (tmp_path / "out").exists()
+
+
+def test_imu_on_the_world_link_without_rigid_body_is_an_error(tmp_path):
+    from asset_converter.frontends.sensors import SensorsError
+
+    urdf = tmp_path / "w.urdf"
+    urdf.write_text(_urdf(
+        '<link name="world"/>'
+        f'<link name="b">{_INERTIAL}</link>'
+        '<joint name="j" type="fixed"><parent link="world"/>'
+        '<child link="b"/></joint>'
+    ))
+    toml = _sensors_file(tmp_path, _SENSORS_TOML.split("[[sensor]]")[0]
+                         + '[[sensor]]\nname = "i"\ntype = "imu"\n'
+                         'link = "world"\nupdate_rate_hz = 100\n')
+    with pytest.raises(SensorsError, match=r"sensor 'i'.*RigidBodyAPI"):
+        convert_urdf(urdf, tmp_path / "out", sensors=toml)
