@@ -1,0 +1,133 @@
+import math
+import textwrap
+
+import pytest
+from pxr import Usd, UsdPhysics
+
+from asset_converter.convert import convert_urdf
+from asset_converter.drive import urdf_joint_name
+from asset_converter.frontends.actuation import ActuationError
+
+_INERTIAL = (
+    '<inertial><mass value="1"/>'
+    '<inertia ixx="1" ixy="0" ixz="0" iyy="1" iyz="0" izz="1"/></inertial>'
+)
+_LIMIT = '<limit lower="-1" upper="1" effort="10" velocity="1"/>'
+
+# rj/pj: actuated; fx: fixed; mim: mimic of rj; free: revolute, never listed.
+_URDF = f"""<?xml version="1.0"?>
+<robot name="r">
+  <link name="base_link">{_INERTIAL}</link>
+  <link name="a">{_INERTIAL}</link><link name="b">{_INERTIAL}</link>
+  <link name="c">{_INERTIAL}</link><link name="d">{_INERTIAL}</link>
+  <link name="e">{_INERTIAL}</link>
+  <joint name="rj" type="revolute"><parent link="base_link"/><child link="a"/>
+    <axis xyz="0 0 1"/>{_LIMIT}<dynamics damping="0.5"/></joint>
+  <joint name="pj" type="prismatic"><parent link="base_link"/><child link="b"/>
+    <axis xyz="1 0 0"/>{_LIMIT}</joint>
+  <joint name="fx" type="fixed"><parent link="base_link"/><child link="c"/></joint>
+  <joint name="mim" type="revolute"><parent link="base_link"/><child link="d"/>
+    <axis xyz="0 0 1"/>{_LIMIT}<mimic joint="rj"/></joint>
+  <joint name="free" type="revolute"><parent link="base_link"/><child link="e"/>
+    <axis xyz="0 0 1"/>{_LIMIT}</joint>
+</robot>"""
+
+_TOML = """
+schema_version = "1.0"
+
+[[joint]]
+joint = "rj"
+mode = "position"
+kp_Nm_rad = 100
+kd_Nms_rad = 4
+
+[[joint]]
+joint = "pj"
+mode = "velocity"
+kv_Nms_rad = 3
+"""
+
+
+def _write(tmp_path, toml=_TOML, name="actuation.toml"):
+    (tmp_path / "r.urdf").write_text(_URDF)
+    p = tmp_path / name
+    p.write_text(textwrap.dedent(toml))
+    return tmp_path / "r.urdf", p
+
+
+def _drives(usd_path):
+    """{URDF joint: {axis: (stiffness, damping, maxForce)}} read from the USD."""
+    stage = Usd.Stage.Open(str(usd_path))
+    result = {}
+    for prim in stage.Traverse():
+        for schema in prim.GetAppliedSchemas():
+            if schema.startswith("PhysicsDriveAPI:"):
+                axis = schema.split(":", 1)[1]
+                d = UsdPhysics.DriveAPI(prim, axis)
+                result.setdefault(urdf_joint_name(prim), {})[axis] = (
+                    d.GetStiffnessAttr().Get(),
+                    d.GetDampingAttr().Get(),
+                    d.GetMaxForceAttr().Get(),
+                )
+    return result
+
+
+def test_actuation_toml_drives_written_and_rest_passive(tmp_path):
+    urdf, toml = _write(tmp_path)
+    out = convert_urdf(urdf, tmp_path / "out", actuation=toml)
+    drives = _drives(out)
+    assert set(drives) == {"rj", "pj"}  # fixed, mimic, unlisted: no drive
+    s, d, f = drives["rj"]["angular"]
+    assert s == pytest.approx(100 * math.pi / 180)
+    assert d == pytest.approx(4 * math.pi / 180)
+    assert f == pytest.approx(10)
+    assert drives["pj"]["linear"] == (
+        0.0, pytest.approx(3.0), pytest.approx(10)
+    )
+
+
+def test_without_actuation_toml_urdf_defaults_are_kept(tmp_path):
+    urdf, _ = _write(tmp_path)
+    out = convert_urdf(urdf, tmp_path / "out")
+    drives = _drives(out)
+    # #21 behaviour: every non-fixed, non-mimic joint is driven from the URDF
+    assert set(drives) == {"rj", "pj", "free"}
+    # the converter already scales URDF damping to per degree
+    assert drives["rj"]["angular"][1] == pytest.approx(0.5 * math.pi / 180)
+
+
+@pytest.mark.parametrize(
+    "joint, needle",
+    [("ghost", "no joint 'ghost'"), ("fx", "fixed joint"), ("mim", "mimic joint")],
+)
+def test_invalid_actuation_fails_before_conversion(tmp_path, joint, needle):
+    urdf, toml = _write(
+        tmp_path, f'schema_version = "1.0"\n[[joint]]\njoint = "{joint}"\nmode = "effort"\n'
+    )
+    with pytest.raises(ActuationError, match="actuation.toml") as e:
+        convert_urdf(urdf, tmp_path / "out", actuation=toml)
+    assert needle in str(e.value)
+    assert not (tmp_path / "out").exists()
+
+
+def test_syntax_error_in_actuation_fails_before_conversion(tmp_path):
+    urdf, toml = _write(
+        tmp_path, 'schema_version = "1.0"\n[[joint]]\njoint = "rj"\nmode = "velocity"\n'
+    )
+    with pytest.raises(ActuationError, match="kv_Nms_rad: missing"):
+        convert_urdf(urdf, tmp_path / "out", actuation=toml)
+    assert not (tmp_path / "out").exists()
+
+
+def test_same_input_gives_byte_identical_output(tmp_path):
+    results = []
+    for run in ("a", "b"):
+        root = tmp_path / run
+        root.mkdir()
+        urdf, toml = _write(root)
+        out = convert_urdf(urdf, root / "out", actuation=toml)
+        files = sorted(p for p in (root / "out").rglob("*") if p.is_file())
+        results.append({str(p.relative_to(root / "out")): p.read_bytes() for p in files})
+    assert results[0].keys() == results[1].keys()
+    assert any(k.endswith(".usda") for k in results[0])
+    assert results[0] == results[1]

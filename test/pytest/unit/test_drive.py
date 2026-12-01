@@ -13,6 +13,7 @@ from asset_converter.drive import (
     defaults_from_urdf_attrs,
     drive_axis,
 )
+from asset_converter.ir.model import Drive
 from asset_converter.world_link import apply_world_link_rule
 
 
@@ -290,3 +291,95 @@ def test_real_converter_override_by_urdf_name(converted):
     apply_drives(out / "r.usda", {"arm j": {"stiffness": 7.0}})
     st = Usd.Stage.Open(str(out / "r.usda"))
     assert UsdPhysics.DriveAPI(_joint(st, "arm j"), "angular").GetStiffnessAttr().Get() == 7.0
+
+
+def _applied(st, path):
+    return [s for s in st.GetPrimAtPath(path).GetAppliedSchemas()
+            if s.startswith("PhysicsDriveAPI")]
+
+
+def test_actuation_velocity_kv_to_damping_per_degree_and_per_metre(tmp_path):
+    usd = _make_usd(tmp_path)
+    act = {"wj": Drive("velocity", kv_Nms_rad=2.0),
+           "sj": Drive("velocity", kv_Nms_rad=3.0)}
+    assert apply_drives(usd, actuation=act) == ["wj", "sj"]
+    st = Usd.Stage.Open(str(usd))
+    w = _drive(st, "/r/Physics/wj", "angular")
+    assert w.GetDampingAttr().Get() == pytest.approx(2.0 * math.pi / 180)
+    assert w.GetStiffnessAttr().Get() == 0.0
+    assert w.GetMaxForceAttr().Get() == pytest.approx(10.0)  # URDF effort
+    s = _drive(st, "/r/Physics/sj", "linear")
+    assert s.GetDampingAttr().Get() == pytest.approx(3.0)  # per metre: no scale
+    assert s.GetMaxForceAttr().Get() == pytest.approx(7.0)
+
+
+def test_actuation_position_kp_kd_to_stiffness_damping(tmp_path):
+    usd = _make_usd(tmp_path)
+    act = {"wj": Drive("position", kp_Nm_rad=100.0, kd_Nms_rad=4.0),
+           "sj": Drive("position", kp_Nm_rad=50.0, kd_Nms_rad=0.0)}
+    apply_drives(usd, actuation=act)
+    st = Usd.Stage.Open(str(usd))
+    w = _drive(st, "/r/Physics/wj", "angular")
+    assert w.GetStiffnessAttr().Get() == pytest.approx(100.0 * math.pi / 180)
+    assert w.GetDampingAttr().Get() == pytest.approx(4.0 * math.pi / 180)
+    s = _drive(st, "/r/Physics/sj", "linear")
+    assert s.GetStiffnessAttr().Get() == pytest.approx(50.0)
+    assert s.GetDampingAttr().Get() == 0.0
+
+
+def test_actuation_effort_is_a_zero_gain_drive(tmp_path):
+    usd = _make_usd(tmp_path)
+    apply_drives(usd, actuation={"wj": Drive("effort"), "sj": Drive("effort")})
+    st = Usd.Stage.Open(str(usd))
+    w = _drive(st, "/r/Physics/wj", "angular")
+    assert w.GetStiffnessAttr().Get() == 0.0 and w.GetDampingAttr().Get() == 0.0
+    assert w.GetMaxForceAttr().Get() == pytest.approx(10.0)
+
+
+def test_actuation_passive_and_unlisted_joints_get_no_drive(tmp_path):
+    usd = _make_usd(tmp_path)
+    assert apply_drives(usd, actuation={"wj": Drive("passive")}) == []
+    st = Usd.Stage.Open(str(usd))
+    assert _applied(st, "/r/Physics/wj") == []  # passive: no drive
+    assert _applied(st, "/r/Physics/sj") == []  # unlisted: passive
+    # the URDF damping stays on the joint for the simulator's passive damping
+    assert st.GetPrimAtPath("/r/Physics/wj").GetAttribute("newton:damping").Get() == 0.5
+
+
+def test_actuation_empty_mapping_makes_everything_passive(tmp_path):
+    usd = _make_usd(tmp_path)
+    assert apply_drives(usd, actuation={}) == []
+    assert _applied(Usd.Stage.Open(str(usd)), "/r/Physics/wj") == []
+
+
+def test_no_actuation_keeps_urdf_defaults(tmp_path):
+    usd = _make_usd(tmp_path)
+    apply_drives(usd, actuation=None)
+    st = Usd.Stage.Open(str(usd))
+    assert _drive(st, "/r/Physics/wj", "angular").GetDampingAttr().Get() == 0.5
+
+
+@pytest.mark.parametrize("joint", ["fx", "sp", "ghost", "mim"])
+def test_actuation_for_non_actuated_joint_is_an_error(tmp_path, joint):
+    extra = ('def PhysicsRevoluteJoint "mim"\n{\n'
+             ' rel newton:mimicJoint = </r/Physics/wj>\n}')
+    usd = _make_usd(tmp_path, extra)
+    before = usd.read_text()
+    with pytest.raises(DriveError, match=joint):
+        apply_drives(usd, actuation={"wj": Drive("effort"), joint: Drive("effort")})
+    assert usd.read_text() == before  # nothing written
+
+
+def test_actuation_and_overrides_cannot_be_combined(tmp_path):
+    usd = _make_usd(tmp_path)
+    with pytest.raises(DriveError, match="cannot be combined"):
+        apply_drives(usd, {"wj": {"stiffness": 1.0}}, actuation={})
+
+
+def test_actuation_is_idempotent(tmp_path):
+    usd = _make_usd(tmp_path)
+    act = {"wj": Drive("position", kp_Nm_rad=100.0, kd_Nms_rad=4.0)}
+    apply_drives(usd, actuation=act)
+    first = usd.read_text()
+    apply_drives(usd, actuation=act)
+    assert usd.read_text() == first
