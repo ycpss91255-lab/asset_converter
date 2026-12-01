@@ -8,9 +8,11 @@ URDF + TOML から USD への変換ツール。公式 urdf-usd-converter を補�
 
 ## センサーシードコード
 
-ycpss91255-docker/isaac @ c068e3a から抽出。センサー作成コード（Camera / LiDAR / IMU USD prims）は、今後クリーンな API にリファクタリング予定。
+ycpss91255-lab/isaac @ c068e3a から抽出。センサー作成コード（Camera / LiDAR / IMU USD prims）は、今後クリーンな API にリファクタリング予定。
 
 詳細は [SOURCE.md](SOURCE.md) を参照（シードファイルの出典とレイヤー分割）。
+
+シードコードの検証ロジックは `devel-test` の pytest（`test/pytest/unit/test_sensor_validation.py`）でカバーされ、`seed/` に構文エラーがあるとビルドが失敗します。Isaac Sim が必要な部分（`setup_sensor` など）は参考コードであり、機能テストの対象外です。
 
 ## ライセンス
 

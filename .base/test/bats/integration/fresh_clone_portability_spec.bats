@@ -21,10 +21,23 @@
 # build.sh + setup.sh — unit tests cover each layer individually.
 #
 # Level-1 (file generation only) — docker is not invoked.
+#
+# why: End-to-end verification for the fresh-clone-on-a-different-machine
+# scenario: the consumer repo's `setup.conf` has already been committed by
+# another contributor and carries either a stale absolute `mount_1` path
+# (the Jetson bug) or the portable `${WS_PATH}` form. Runs the real
+# `build.sh` + `setup.sh` (no mocks) and asserts the auto-migration /
+# per-machine detection pipeline lands a valid `.env` + `compose.yaml`.
+# **Level 1** (no Docker invocation — `build.sh --dry-run`).
 
 setup() {
   export LOG_FORMAT=text
   load "${BATS_TEST_DIRNAME}/../unit/test_helper"
+
+  # setup.sh reads the declared tables through config_gen_tables; the test
+  # container has no docker daemon (base#1937).
+  create_mock_dir
+  mock_config_gen_docker
 
   REPO_NAME="myapp_test"
   TMP_ROOT="$(mktemp -d)"
@@ -42,6 +55,7 @@ setup() {
 }
 
 teardown() {
+  cleanup_mock_dir
   rm -rf "${TMP_ROOT}"
 }
 
@@ -53,10 +67,10 @@ teardown() {
 _seed_stale_setup_conf() {
   local _host="$1"
   mkdir -p "${REPO_DIR}"
-  cp "${REPO_DIR}/.base/dist/.setup.conf" "${REPO_DIR}/.setup.conf"
-  # shellcheck disable=SC2016  # ${USER_NAME} is a literal in setup.conf
+  cp "${REPO_DIR}/.base/dist/setup.toml" "${REPO_DIR}/setup.toml"
+  # shellcheck disable=SC2016  # ${USER_NAME} is a literal in setup.toml
   sed -i "s|^mount_1 =.*|mount_1 = ${_host}:/home/\${USER_NAME}/work|" \
-    "${REPO_DIR}/.setup.conf"
+    "${REPO_DIR}/setup.toml"
 }
 
 # ════════════════════════════════════════════════════════════════════
@@ -75,7 +89,7 @@ _seed_stale_setup_conf() {
   # regardless — the stale value never reaches WS_PATH.
   _seed_stale_setup_conf "/nonexistent/contributor-a/repo"
 
-  assert [ -f "${REPO_DIR}/.setup.conf" ]
+  assert [ -f "${REPO_DIR}/setup.toml" ]
   assert [ ! -f "${REPO_DIR}/.env.generated" ]
   assert [ ! -f "${REPO_DIR}/compose.yaml" ]
 
@@ -99,23 +113,30 @@ _seed_stale_setup_conf() {
   assert [ -f "${REPO_DIR}/compose.yaml" ]
 }
 
+# why: Happy path round-trip
 @test "fresh clone with portable \${WS_PATH} mount_1: no warning, .env gets local path" {
-  # Same shape as above but with a repo whose committed setup.conf
+  # Same shape as above but with a repo whose committed setup.toml
   # already uses the portable form (the happy case after v0.9.4+).
   mkdir -p "${REPO_DIR}"
-  cp "${REPO_DIR}/.base/dist/.setup.conf" "${REPO_DIR}/.setup.conf"
+  cp "${REPO_DIR}/.base/dist/setup.toml" "${REPO_DIR}/setup.toml"
+  # Append a [volumes] section with the portable mount_1 form.
+  # TOML table (not array-of-tables) matches what _upsert_conf_value
+  # writes for the workspace bind.
   # shellcheck disable=SC2016  # literal ${WS_PATH} / ${USER_NAME} intentional
-  sed -i 's|^mount_1 =.*|mount_1 = ${WS_PATH}:/home/${USER_NAME}/work|' \
-    "${REPO_DIR}/.setup.conf"
+  cat >> "${REPO_DIR}/setup.toml" <<'TOML'
+
+[volumes]
+mount_1 = "${WS_PATH}:/home/${USER_NAME}/work"
+TOML
 
   run bash "${REPO_DIR}/build.sh" --dry-run
   assert_success
   # No stale-path warning.
   refute_output --partial "WARNING"
 
-  # mount_1 stays as the portable form.
-  run grep '^mount_1' "${REPO_DIR}/.setup.conf"
-  assert_output --partial 'mount_1 = ${WS_PATH}:/home/${USER_NAME}/work'
+  # mount_1 stays as the portable form in setup.toml.
+  run grep '^mount_1' "${REPO_DIR}/setup.toml"
+  assert_output --partial 'mount_1 = "${WS_PATH}:/home/${USER_NAME}/work"'
 
   # .env populated with this machine's WS_PATH (non-empty, absolute).
   run grep '^WS_PATH=' "${REPO_DIR}/.env.generated"

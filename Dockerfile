@@ -3,11 +3,11 @@
 # Copy this file to your repo root as "Dockerfile" and customize.
 # The test-tools image (ShellCheck, Hadolint, Bats) is consumed via the
 # TEST_TOOLS_IMAGE build arg, always passed explicitly (no bare-tag
-# default). The local `./build.sh` flow builds Dockerfile.test-tools into
+# default). The local `just docker build` flow builds Dockerfile.test-tools into
 # the host Docker daemon and passes a version-scoped
 # `test-tools:<base-version>` (mirroring the CI tag minus the registry
 # prefix, so two base versions never collide on one host). CI passes
-# `ghcr.io/ycpss91255-docker/test-tools:vX.Y.Z` so buildx can pull the
+# `ghcr.io/ycpss91255-lab/test-tools:vX.Y.Z` so buildx can pull the
 # arch-correct pre-built image without the cross-step image-store
 # isolation that broke the old test-tools:local CI pattern.
 #
@@ -51,8 +51,8 @@
 # tty / profiles. Stage names must match `^[a-z][a-z0-9_-]*$` and must
 # not collide with `latest` / `v[0-9]*` (reserved release tag
 # namespace). Use case: entrypoint variants like `headless` + `gui`
-# for the same baseline. No setup.conf change needed; run any wrapper
-# to regenerate compose.yaml, then `./run.sh -t <stage>`.
+# for the same baseline. No setup.toml change needed; run any `just docker` verb
+# to regenerate compose.yaml, then `just docker run -t <stage>`.
 #
 # Backward-compat: the legacy stage names `base` and `test` are still
 # accepted by the blocklist during the v0.21.x transition (downstream
@@ -62,7 +62,7 @@
 ARG BASE_IMAGE="ubuntu:24.04"
 # No bare-tag default (was `test-tools:local`): build.sh (local) passes a
 # version-scoped `test-tools:<base-version>` and CI passes
-# `ghcr.io/ycpss91255-docker/test-tools:<version>`, both explicitly. An
+# `ghcr.io/ycpss91255-lab/test-tools:<version>`, both explicitly. An
 # unset value resolves an empty base image and fails the build loudly
 # rather than silently reusing a stale, wrong-version local image.
 ARG TEST_TOOLS_IMAGE
@@ -146,7 +146,7 @@ ARG CONFIG_DIR="/tmp/config"
 # second overlays <repo>/config/ on top. File-level merge -- files in
 # <repo>/config/ replace same-path files in /tmp/config/; files only
 # in .base/dist/config/ stay; files only in <repo>/config/ are added.
-# Mental model is the same as setup.conf section-replace, just at
+# Mental model is the same as setup.toml section-replace, just at
 # file granularity. <repo>/config/ becomes opt-in (init.sh seeds an
 # empty .gitkeep for new repos, not the full tree); existing repos
 # with a full <repo>/config/ snapshot from earlier seed continue to
@@ -173,12 +173,11 @@ COPY --chmod=0755 "./${ENTRYPOINT_FILE}" "/entrypoint.sh"
 # bind-mounted .base) avoids two failure modes: build-time smoke
 # crashes when $USER is unset, and multi-repo workspaces where
 # WS_PATH is the workspace parent rather than the repo root.
-COPY --chmod=0755 .base/dist/script/docker/runtime/logging.sh /usr/local/lib/base/logging.sh
+COPY --chmod=0755 .base/dist/script/docker/runtime/ /usr/local/lib/base/
 # Shared glog-style rotate/symlink/prune helper. logging.sh sources
 # this sibling from the same in-image dir to write per-start log files, a
 # stable <svc>.log symlink, and keep/days retention; it must be COPY'd
 # alongside logging.sh or the container tee degrades to no rotation/prune.
-COPY --chmod=0755 .base/dist/script/docker/runtime/logrotate.sh /usr/local/lib/base/logrotate.sh
 # Generic single-service watchdog. Sourced from
 # script/entrypoint.sh right after logging.sh with a single un-guarded
 # line:
@@ -187,7 +186,6 @@ COPY --chmod=0755 .base/dist/script/docker/runtime/logrotate.sh /usr/local/lib/b
 # (WATCHDOG_CHECK empty), so the source line is safe to add
 # unconditionally. It reuses logrotate.sh for its own watchdog.log, so it
 # must be COPY'd alongside logging.sh / logrotate.sh.
-COPY --chmod=0755 .base/dist/script/docker/runtime/watchdog.sh /usr/local/lib/base/watchdog.sh
 # Layer 1: .base/dist/config/ defaults (subtree-managed, updates with
 # .base/dist/script/base/upgrade.sh).
 COPY --chown="${USER}":"${GROUP}" --chmod=0755 .base/dist/config "${CONFIG_DIR}"
@@ -279,6 +277,7 @@ FROM ${TEST_TOOLS_IMAGE} AS test-tools-stage
 
 FROM devel AS devel-test
 
+# hadolint ignore=DL3066
 USER root
 
 # Lint tools (from pre-built test-tools image; see TEST_TOOLS_IMAGE at top)
@@ -335,8 +334,10 @@ RUN python3 -m venv /opt/venv \
     && /opt/venv/bin/pip install --no-cache-dir -r /tmp/pytest-requirements.txt
 ENV PATH="/opt/venv/bin:${PATH}" \
     PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONPATH=/pytest_pkg
+    PYTHONPATH=/pytest_pkg:/pytest_seed
 COPY asset_converter/ /pytest_pkg/asset_converter/
+# seed/ is reference code, host-importable (no Isaac); covered by pytest.
+COPY seed/ /pytest_seed/
 COPY test/pytest/ /pytest_test/
 
 ARG USER
@@ -348,7 +349,7 @@ RUN bats /smoke_test/ \
 ############################## builder + runtime split (optional) ##############################
 # Three concrete stages for repos that need a separate runtime image
 # (compiled binaries / generated artifacts to ship without dev deps).
-# Lessons lifted from ycpss91255-docker/ros1_bridge#60 PR -- empirically
+# Lessons lifted from ycpss91255-lab/ros1_bridge#60 PR -- empirically
 # saved ~1.1 GB/arch on that repo's runtime image.
 #
 # Three rules, all of which the previous commented-out hint was silent on:
@@ -462,15 +463,13 @@ RUN bats /smoke_test/ \
 # # into [logging] local_path tee must repeat the COPY here so
 # # `. /usr/local/lib/base/logging.sh` works in the
 # # runtime image too.
-# COPY --chmod=0755 .base/dist/script/docker/runtime/logging.sh /usr/local/lib/base/logging.sh
+# COPY --chmod=0755 .base/dist/script/docker/runtime/ /usr/local/lib/base/
 # # logging.sh sources its logrotate.sh sibling for per-start files +
 # # symlink + retention, so COPY it here too.
-# COPY --chmod=0755 .base/dist/script/docker/runtime/logrotate.sh /usr/local/lib/base/logrotate.sh
 # # Generic single-service watchdog. A no-op while
 # # [lifecycle] watchdog_check is unset; a repo enabling it in the runtime
 # # image must COPY it here too (runtime is a fresh BASE_IMAGE, so devel's
 # # COPY is not inherited). It reuses logrotate.sh (above) for watchdog.log.
-# COPY --chmod=0755 .base/dist/script/docker/runtime/watchdog.sh /usr/local/lib/base/watchdog.sh
 #
 # # (Optional) Interactive-shell env source for `docker exec`.
 # #
@@ -542,7 +541,7 @@ RUN bats /smoke_test/ \
 # `COPY --from=test-tools-stage`, the test-tools image enters
 # runtime-test's build graph, so its build must receive the pinned
 # `TEST_TOOLS_IMAGE` build-arg too (not just devel-test). build-worker's
-# "Build runtime-test stage" step forwards it; a local `./build.sh`
+# "Build runtime-test stage" step forwards it; a local `just docker build`
 # forwards its version-scoped `test-tools:<base-version>` tag.
 #
 # Default smoke command is generic install-check (USER set + bash on
@@ -582,7 +581,7 @@ RUN bats /smoke_test/ \
 # # via runtime/smoke.sh (catches missing .so installs that the old
 # # 'whoami && bash --version' default silently passed -- e.g.
 # # libboost_regex.so absent in ros1_bridge#123).
-# COPY .base/dist/script/docker/runtime/smoke.sh /usr/local/lib/base/smoke.sh
+# COPY .base/dist/test/bats/smoke/smoke.sh /usr/local/lib/base/smoke.sh
 # ARG RUNTIME_SMOKE_CMD='whoami && bash --version && bash /usr/local/lib/base/smoke.sh'
 # # Inherit USER from runtime (non-root). install-check doesn't need
 # # privilege; if downstream override needs root, prefix with sudo.
