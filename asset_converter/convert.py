@@ -1,7 +1,7 @@
 """URDF -> USD conversion wrapper.
 
 Calls urdf-usd-converter with an explicit ``package://`` map, then applies the
-world link rule, the URDF-derived drives and the contact friction.
+world link rule, the URDF-derived drives, the contact friction and the sensors.
 
 The converter only auto-resolves ``package://`` when the URDF sits inside the
 package tree, and when a mesh cannot be resolved it logs a warning and emits an
@@ -23,7 +23,9 @@ from urdf_usd_converter import Converter
 from asset_converter.contact import apply_contact, load_contact
 from asset_converter.drive import apply_drives
 from asset_converter.frontends.actuation import load_actuation
+from asset_converter.frontends.sensors import load_sensors
 from asset_converter.preflight import check_urdf
+from asset_converter.sensors.apply import apply_sensors
 from asset_converter.world_link import apply_world_link_rule
 
 
@@ -80,6 +82,7 @@ def convert_urdf(
     packages: Mapping[str, str | Path] | None = None,
     contact: str | Path | None = None,
     actuation: str | Path | None = None,
+    sensors: str | Path | None = None,
 ) -> Path:
     """Convert a URDF and post-process it. Returns the root usda path.
 
@@ -89,6 +92,9 @@ def convert_urdf(
     ``actuation`` is an optional config/actuation.toml: listed joints get the
     drive of their mode, every other non-fixed joint is passive (no DriveAPI).
     Without it the URDF-derived drives (#21) are kept.
+
+    ``sensors`` is an optional config/sensors.toml; its sensors are authored
+    under their links (SensorsError, before any output, if the file is bad).
     """
     urdf = Path(urdf_path).resolve()
     out = Path(out_dir).resolve()
@@ -98,6 +104,10 @@ def convert_urdf(
     if contact is not None:
         load_contact(contact)  # fail on a bad file before converting
     drives = load_actuation(actuation, urdf) if actuation is not None else None
+    sensor_list = None
+    if sensors is not None:
+        links = {e.get("name") for e in ET.parse(str(urdf)).getroot().iter("link")}
+        sensor_list = load_sensors(sensors, links)  # likewise
     converter = Converter(ros_packages=_ros_packages(packages, urdf.parent))
     try:
         asset = converter.convert(str(urdf), str(out))
@@ -110,4 +120,6 @@ def convert_urdf(
     apply_world_link_rule(urdf, usd_path)
     apply_drives(usd_path, actuation=drives)
     apply_contact(usd_path, contact)
+    if sensor_list is not None:
+        apply_sensors(usd_path, sensor_list)
     return usd_path

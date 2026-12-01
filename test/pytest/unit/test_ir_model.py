@@ -335,3 +335,17 @@ def test_no_pxr_import():
         "sys.exit(any(m == 'pxr' or m.startswith('pxr.') for m in sys.modules))"
     )
     assert subprocess.run([sys.executable, "-c", code]).returncode == 0
+
+
+def test_sensor_spec_is_read_only_and_separate_from_extras():
+    s = Sensor("s", "camera", "base", update_rate_hz=30,
+               spec={"width_px": 640}, extras={"a": 1})
+    assert s.spec["width_px"] == 640 and s.extras["a"] == 1
+    with pytest.raises(TypeError):
+        s.spec["width_px"] = 1
+    assert dict(Sensor("s", "imu", "base", update_rate_hz=1).spec) == {}
+
+
+def test_sensor_spec_must_be_a_dict():
+    with pytest.raises(IRError, match="spec"):
+        Sensor("s", "imu", "base", update_rate_hz=1, spec=[1])
