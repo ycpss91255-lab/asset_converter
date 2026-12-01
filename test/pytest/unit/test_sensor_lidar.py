@@ -144,3 +144,11 @@ def test_checker_rejects_unequal_array_lengths():
     with pytest.raises(LidarError, match="differ in length"):
         lidar_elevation_count(prim)
 
+
+def test_checker_requires_api_schema_by_default():
+    prim = _author(_stage())
+    prim.ClearMetadata("apiSchemas")
+    with pytest.raises(LidarError, match="apiSchemas"):
+        lidar_elevation_count(prim)
+    # opting out still allows reading a prim without the schema
+    assert lidar_elevation_count(prim, require_api=False) == 1

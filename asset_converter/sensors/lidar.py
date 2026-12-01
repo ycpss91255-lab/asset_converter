@@ -125,7 +125,7 @@ def author_lidar_2d(stage, path, *, samples, scan_rate_hz, min_angle_deg,
         translation=translation, rpy_deg=rpy_deg)
 
 
-def lidar_elevation_count(prim, require_api=False):
+def lidar_elevation_count(prim, require_api=True):
     """Return the number of distinct elevations (1 -> 2D, >1 -> 3D).
 
     Raises LidarError when the emitter arrays are missing or differ in length,
