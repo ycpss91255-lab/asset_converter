@@ -1,7 +1,9 @@
 """Conversion losses registered by a backend during one model conversion."""
 
+import json
 import sys
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import Literal
 
 
@@ -26,6 +28,11 @@ class LossReport:
         value: object, status: Literal["unsupported", "approximated"], reason: str,
     ) -> None:
         self._losses.append(_Loss(name, field, kind, status, str(value), reason))
+
+    def write_json(self, path: Path) -> None:
+        entries = [asdict(loss) for loss in sorted(self._losses)]
+        data = {"target": self.target, "entries": entries}
+        path.write_text(json.dumps(data, sort_keys=True, indent=2) + "\n", encoding="utf-8")
 
     def emit(self) -> int:
         """Write one line per loss to stderr and return the number reported."""
