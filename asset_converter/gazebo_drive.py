@@ -5,7 +5,6 @@ import xml.etree.ElementTree as ET
 
 from asset_converter.convert import ConvertError
 from asset_converter.ir.model import Drive
-from asset_converter.ir.units import check_number
 from asset_converter.loss_report import LossReport
 
 
@@ -35,9 +34,15 @@ def add_joint_plugin(
     for key, value in params.items():
         ET.SubElement(plugin, key).text = str(value)
     if name in (_POSITION[1], _VELOCITY[1]):
-        # sdformat may serialize its default (inf). A negative limit is also unbounded.
-        limit = float(target.findtext("axis/limit/effort", "inf"))
-        if limit != math.inf and check_number(limit, f"joint {joint!r} effort") >= 0:
+        # sdformat may serialize an unspecified effort limit as positive infinity.
+        raw = target.findtext("axis/limit/effort", "inf")
+        try:
+            limit = float(raw)
+        except ValueError as exc:
+            raise ConvertError(f"joint {joint!r} effort must be numeric, got {raw!r}") from exc
+        if math.isnan(limit) or limit < 0:
+            raise ConvertError(f"joint {joint!r} effort must be non-negative, got {raw!r}")
+        if math.isfinite(limit):
             ET.SubElement(plugin, "cmd_min").text = str(-limit)
             ET.SubElement(plugin, "cmd_max").text = str(limit)
     model.append(plugin)

@@ -19,13 +19,13 @@ def rig(tmp_path):
     return urdf
 
 
-@pytest.fixture
-def depth_camera(tmp_path):
+@pytest.fixture(params=["camera", "depth_camera"])
+def camera_config(request, tmp_path):
     sensors = tmp_path / "sensors.toml"
-    sensors.write_text("""schema_version = "1.0"
+    settings = f"""schema_version = "1.0"
 [[sensor]]
 name = "front"
-type = "depth_camera"
+type = "{request.param}"
 link = "mount"
 update_rate_hz = 30
 width_px = 640
@@ -33,10 +33,13 @@ height_px = 480
 horizontal_fov_rad = 1.0
 clip_near_m = 0.03
 clip_far_m = 100
-depth_min_m = 0.6
-depth_max_m = 6.0
-""")
-    return sensors
+"""
+    losses = {"update_rate_hz": 30, "clip_near_m": 0.03, "clip_far_m": 100}
+    if request.param == "depth_camera":
+        settings += "depth_min_m = 0.6\ndepth_max_m = 6.0\n"
+        losses.update(depth_min_m=0.6, depth_max_m=6.0)
+    sensors.write_text(settings)
+    return sensors, losses
 
 
 def _convert(urdf, out, *options):
@@ -55,45 +58,54 @@ def _unsupported(report, kind, name, field):
     return entry
 
 
-def test_mujoco_depth_camera_report_is_reproducible(rig, depth_camera, tmp_path):
+def test_mujoco_camera_field_losses_are_reproducible(rig, camera_config, tmp_path):
     def check_key_order(pairs):
         keys = [key for key, _ in pairs]
         assert keys == sorted(keys)
         return dict(pairs)
 
+    sensors, losses = camera_config
     reports = []
     for out in (tmp_path / "first", tmp_path / "second"):
-        result = _convert(rig, out, "--sensors", depth_camera)
+        result = _convert(rig, out, "--sensors", sensors)
         assert result.returncode == 0, result.stderr
         raw = (out / "conversion_report.json").read_bytes()
         report = json.loads(raw, object_pairs_hook=check_key_order)
         assert report["target"] == "mujoco"
-        entry = _unsupported(report, "sensor", "front", "type")
-        assert entry["value"] == "depth_camera"
-        assert (
-            "conversion-loss: target=mujoco status=unsupported "
-            f"field=sensor/front.type value=depth_camera reason={entry['reason']}"
-        ) in result.stderr.splitlines()
-        assert entry["reason"] not in (out / "rig.xml").read_text()
+        assert len(report["entries"]) == len(losses)
+        xml = (out / "rig.xml").read_text()
+        for field, value in losses.items():
+            entry = _unsupported(report, "sensor", "front", field)
+            assert float(entry["value"]) == value
+            assert (
+                "conversion-loss: target=mujoco status=unsupported "
+                f"field=sensor/front.{field} value={entry['value']} reason={entry['reason']}"
+            ) in result.stderr.splitlines()
+            assert entry["reason"] not in xml
         reports.append(raw)
     assert reports[0] == reports[1]
 
 
-def test_mujoco_strict_rejects_depth_camera(rig, depth_camera, tmp_path):
+def test_mujoco_strict_rejects_camera_field_losses(rig, camera_config, tmp_path):
     out = tmp_path / "out"
-    result = _convert(rig, out, "--sensors", depth_camera, "--strict")
+    sensors, losses = camera_config
+    result = _convert(rig, out, "--sensors", sensors, "--strict")
     assert result.returncode == 1, result.stderr
-    assert (
-        "conversion-loss: target=mujoco status=unsupported "
-        "field=sensor/front.type value=depth_camera reason="
-    ) in result.stderr
+    for field in losses:
+        assert f"field=sensor/front.{field} value=" in result.stderr
     assert result.stdout == ""
     assert not out.exists()
 
 
-def test_mujoco_reports_unsupported_3d_lidar(rig, tmp_path):
+def test_mujoco_cli_rejects_named_3d_lidar_without_strict(rig, tmp_path):
     sensors = tmp_path / "sensors.toml"
     sensors.write_text("""schema_version = "1.0"
+[[sensor]]
+name = "body_imu"
+type = "imu"
+link = "mount"
+update_rate_hz = 100
+
 [[sensor]]
 name = "scanner"
 type = "3d_lidar"
@@ -110,9 +122,12 @@ range_max_m = 50
 """)
     out = tmp_path / "out"
     result = _convert(rig, out, "--sensors", sensors)
-    assert result.returncode == 0, result.stderr
-    report = json.loads((out / "conversion_report.json").read_bytes())
-    assert _unsupported(report, "sensor", "scanner", "type")["value"] == "3d_lidar"
+    assert result.returncode == 1, result.stderr
+    assert "unsupported" in result.stderr.lower()
+    assert "scanner" in result.stderr
+    assert "3d_lidar" in result.stderr.lower().replace(" ", "_")
+    assert result.stdout == ""
+    assert not out.exists()
 
 
 def test_mujoco_reports_unmapped_joint_velocity_limit(tmp_path):
