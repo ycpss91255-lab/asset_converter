@@ -163,7 +163,8 @@ class Drive:
     """Per-joint drive, as in sim_asset config/actuation.toml (SI, per rad).
 
     Rotational units; prismatic joints read them as the linear equivalent
-    (N*m -> N, /rad -> /m). Limits and damping come from the URDF. Isaac
+    (N*m -> N, /rad -> /m). Limits and damping come from the URDF, and
+    backend-specific values live in the free ``extras`` block. Isaac
     writes ``extras["armature_kgm2"]`` as ``physxJoint:armature`` in kg*m²
     for rotational joints and kg for prismatic joints.
 
@@ -177,11 +178,14 @@ class Drive:
     kp_Nm_rad: float = None  # N*m/rad or N/m
     kd_Nms_rad: float = None  # N*m*s/rad or N*s/m
     # Extras carry source metadata; drive equality still describes mode and gains.
-    extras: dict = field(default_factory=dict, compare=False)
+    extras: dict = field(default_factory=dict, compare=False, hash=False)
 
     def __post_init__(self):
         if self.mode not in DRIVE_MODES:
             raise IRError("mode", f"must be one of {DRIVE_MODES}, got {self.mode!r}")
+        if not isinstance(self.extras, dict):
+            raise IRError("extras", "must be a dict")
+        _set(self, "extras", MappingProxyType(dict(self.extras)))
         required = {
             "velocity": {"kv_Nms_rad": True},
             "position": {"kp_Nm_rad": True, "kd_Nms_rad": False},
@@ -192,9 +196,6 @@ class Drive:
                 _set(self, name, _gain(value, name, required[name]))
             elif value is not None:
                 raise IRError(name, f"not allowed for mode {self.mode!r}")
-        if not isinstance(self.extras, dict):
-            raise IRError("extras", "must be a dict")
-        _set(self, "extras", MappingProxyType(dict(self.extras)))
 
 
 @dataclass(frozen=True)
