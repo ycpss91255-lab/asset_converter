@@ -10,7 +10,7 @@ import argparse
 import sys
 from typing import Sequence
 
-from asset_converter.convert import convert_model
+from asset_converter.convert import ConvertError, convert_model
 
 EXIT_OK = 0
 EXIT_FAILED = 1
@@ -48,6 +48,7 @@ def _build_parser() -> argparse.ArgumentParser:
     m.add_argument("--actuation", help="config/actuation.toml")
     m.add_argument("--sensors", help="config/sensors.toml")
     m.add_argument("--contact", help="config/contact.toml")
+    m.add_argument("--variants", help="config/variants.toml (Isaac color variants)")
     m.add_argument("--strict", action="store_true",
                    help="fail before publishing output if any conversion loss is reported")
     return parser
@@ -62,6 +63,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         if args.target == "mujoco":
+            if args.variants is not None:
+                raise ConvertError("--variants requires --target isaac")
             from asset_converter.backends.mujoco import convert_urdf
             product = convert_urdf(
                 args.urdf, args.output, packages=dict(args.package),
@@ -73,7 +76,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.target, args.urdf, args.output,
                 packages=dict(args.package),
                 contact=args.contact, actuation=args.actuation,
-                sensors=args.sensors, strict=args.strict,
+                sensors=args.sensors, variants=args.variants, strict=args.strict,
             )
     except (ValueError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
