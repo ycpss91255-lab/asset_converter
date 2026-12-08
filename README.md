@@ -33,6 +33,10 @@ just docker run -- python -m asset_converter model <robot.urdf> --target isaac -
 - The TOML files are optional and are never searched for automatically.
 - Exit codes: `0` success; `1` conversion or validation failure (message names the file or field, no traceback, no output left behind); `2` usage error.
 
+## Gazebo sensors
+
+With `--sensors`, each sensor is mounted in its URDF link frame and publishes on `<model>/<sensor>` when the world loads the corresponding sensor system. For a horizontal lidar scan with `N` samples, a span within one step (`2π/N`) of a full turn uses `min_angle + 2π - 2π/N` as its last angle. Partial scans keep both configured endpoints.
+
 ## Mesh formats and color
 
 To keep visual color, use DAE (COLLADA) meshes: the DAE material diffuse color is preserved in the USD as a bound material, and `.dae` references (including `package://`) are never downgraded to STL. STL carries no color; apply color on the USD side separately. Only the diffuse color is carried (no PBR roughness / metallic); the converter stores it in linear color space.

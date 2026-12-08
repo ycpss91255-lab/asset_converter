@@ -33,6 +33,10 @@ just docker run -- python -m asset_converter model <robot.urdf> --target isaac -
 - TOML 檔皆為選填，不會自動搜尋。
 - Exit code：`0` 成功；`1` 轉換或驗證失敗（訊息指出檔案或欄位，不印 traceback，不留輸出）；`2` 用法錯誤。
 
+## Gazebo 感測器
+
+使用 `--sensors` 時，每個感測器都掛在指定的 URDF link 座標系上。world 載入對應的感測器系統後，資料會發布到 `<模型名稱>/<感測器名稱>`。若光達水平掃描有 `N` 個取樣點，角度跨度與整圈的差小於一步（`2π/N`），最後一點的角度為 `min_angle + 2π - 2π/N`。部分掃描保留設定的兩個端點。
+
 ## 網格格式與顏色
 
 要保留視覺顏色請使用 DAE（COLLADA）網格：DAE 材質的 diffuse 顏色會以綁定 material 的形式保留在 USD 中，`.dae` 參考（含 `package://`）不會被降級成 STL。STL 沒有顏色，顏色須在 USD 端另外套用。只帶 diffuse 顏色（不含 PBR 的 roughness / metallic），轉換器以線性色彩空間儲存。
