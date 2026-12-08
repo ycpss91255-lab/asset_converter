@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fcntl
+import math
 import os
 import shutil
 import tempfile
@@ -14,12 +15,40 @@ from typing import Mapping
 from asset_converter.contact import load_contact
 from asset_converter.frontends.actuation import load_actuation
 from asset_converter.frontends.sensors import load_sensors
+from asset_converter.ir.model import Drive
 from asset_converter.loss_report import LossReport
 from asset_converter.preflight import PreflightError, check_urdf
 
 
 class ConvertError(ValueError):
     """Conversion failed or silently lost geometry."""
+
+
+def _reject_infinite_joint_value(name: str, field: str, raw: object) -> None:
+    value = raw
+    if isinstance(raw, str):
+        try:
+            value = float(raw)
+        except ValueError:
+            return  # The field's parser handles malformed input.
+    if isinstance(value, float) and math.isinf(value):
+        raise ConvertError(f"joint {name!r} {field} must be finite, got {raw!r}")
+
+
+def check_joint_values(robot: ET.Element, drives: Mapping[str, Drive] | None) -> None:
+    """Reject infinite joint limits, dynamics and armature before backend import."""
+    fields = {"limit": ("effort", "velocity"), "dynamics": ("damping", "friction")}
+    for joint in robot.findall("joint"):
+        name = joint.get("name", "")
+        for child in joint:
+            for field in fields.get(child.tag, ()):
+                if field in child.attrib:
+                    _reject_infinite_joint_value(name, field, child.attrib[field])
+    for name, drive in (drives or {}).items():
+        if "armature_kgm2" in drive.extras:
+            _reject_infinite_joint_value(
+                name, "extras.armature_kgm2", drive.extras["armature_kgm2"]
+            )
 
 
 def _publish(stage: Path, out: Path) -> None:
@@ -131,7 +160,7 @@ def convert_model(
     urdf = Path(urdf_path).resolve()
     out = Path(out_dir).resolve()
     try:
-        check_urdf(urdf, packages, target=target)
+        robot = check_urdf(urdf, packages, target=target)
     except PreflightError as exc:
         # Gazebo reports missing assets as ConvertError at both preflight and
         # bundling time. Isaac callers rely on PreflightError.problems.
@@ -145,9 +174,10 @@ def convert_model(
         else:
             load_contact(contact)  # fail on a bad file before converting
     drives = load_actuation(actuation, urdf) if actuation is not None else None
+    check_joint_values(robot, drives)
     sensor_list = None
     if sensors is not None:
-        links = {e.get("name") for e in ET.parse(str(urdf)).getroot().iter("link")}
+        links = {e.get("name") for e in robot.iter("link")}
         sensor_list = load_sensors(sensors, links)  # likewise
     out.parent.mkdir(parents=True, exist_ok=True)
     # Everything is built in a sibling staging dir and only published when
