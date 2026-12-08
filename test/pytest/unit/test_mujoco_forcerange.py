@@ -1,8 +1,10 @@
+import re
 import xml.etree.ElementTree as ET
 
 import pytest
 
 from asset_converter.backends import mujoco
+from asset_converter.convert import ConvertError
 
 
 @pytest.mark.parametrize("effort", [12.0, None, 0.0], ids=["limited", "missing", "zero"])
@@ -13,14 +15,16 @@ def test_force_range_attrs(effort):
         assert tuple(map(float, attrs["forcerange"].split())) == (-12, 12)
     else:
         assert attrs["forcelimited"] == "false"
+        assert "forcerange" not in attrs
 
 
-@pytest.mark.parametrize(("mode", "gains"), [
-    ("position", "kp_Nm_rad = 7.5\nkd_Nms_rad = 0.0"),
-    ("velocity", "kv_Nms_rad = 2.25"),
-], ids=["position", "velocity"])
-@pytest.mark.parametrize("effort", [12, None, 0], ids=["limited", "missing", "zero"])
-def test_urdf_effort_limits_only_the_driven_joint(tmp_path, load_mjcf, mode, gains, effort):
+@pytest.mark.parametrize("effort", [-2.0, float("nan")], ids=["negative", "nan"])
+def test_force_range_attrs_rejects_invalid_effort(effort):
+    with pytest.raises(ValueError):
+        mujoco.force_range_attrs(effort)
+
+
+def _urdf(tmp_path, effort):
     urdf = tmp_path / "arm.urdf"
     effort_attr = "" if effort is None else f' effort="{effort}"'
     urdf.write_text(f"""<robot name="arm">
@@ -49,13 +53,27 @@ def test_urdf_effort_limits_only_the_driven_joint(tmp_path, load_mjcf, mode, gai
         <limit lower="-1" upper="1" velocity="1" effort="30"/>
       </joint>
     </robot>""")
+    return urdf
+
+
+@pytest.fixture(params=[
+    ("position", "kp_Nm_rad = 7.5\nkd_Nms_rad = 0.0"),
+    ("velocity", "kv_Nms_rad = 2.25"),
+], ids=["position", "velocity"])
+def actuation(tmp_path, request):
+    mode, gains = request.param
     actuation = tmp_path / "actuation.toml"
     actuation.write_text(
         'schema_version = "1.0"\n'
         '[[joint]]\njoint = "wrist"\nmode = "passive"\n'
         f'[[joint]]\njoint = "elbow"\nmode = "{mode}"\n{gains}\n'
     )
+    return actuation
 
+
+@pytest.mark.parametrize("effort", [12, None, 0], ids=["limited", "missing", "zero"])
+def test_urdf_effort_limits_only_the_driven_joint(tmp_path, load_mjcf, actuation, effort):
+    urdf = _urdf(tmp_path, effort)
     path = mujoco.convert_urdf(urdf, tmp_path / "out", actuation=actuation)
     model = load_mjcf(path)
     assert model.nu == 1
@@ -70,3 +88,14 @@ def test_urdf_effort_limits_only_the_driven_joint(tmp_path, load_mjcf, mode, gai
     else:
         assert model.actuator_forcelimited[0] == 0
         assert actuator.get("forcelimited") == "false"
+        assert "forcerange" not in actuator.attrib
+
+
+@pytest.mark.parametrize("effort", ["-2", "nan", "abc"], ids=["negative", "nan", "malformed"])
+def test_invalid_driven_joint_effort_is_rejected(tmp_path, actuation, effort):
+    urdf = _urdf(tmp_path, effort)
+    out = tmp_path / "out"
+    diagnostic = rf"(?s)(?=.*\belbow\b)(?=.*{re.escape(effort)})"
+    with pytest.raises(ConvertError, match=diagnostic):
+        mujoco.convert_urdf(urdf, out, actuation=actuation)
+    assert not (out / "arm.xml").exists()

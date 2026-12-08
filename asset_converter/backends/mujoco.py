@@ -120,9 +120,11 @@ def _apply_friction(spec: mujoco.MjSpec, contact: str | Path | None) -> None:
 
 def force_range_attrs(effort: float | None) -> dict[str, str]:
     """Return MJCF actuator force limits for a URDF joint's effort."""
-    if effort is not None and effort > 0:
+    if effort is None or effort == 0:
+        return {"forcelimited": "false"}
+    if effort > 0:
         return {"forcelimited": "true", "forcerange": f"{-effort} {effort}"}
-    return {"forcelimited": "false"}
+    raise ValueError(f"effort must be non-negative, got {effort}")
 
 
 def _apply_joint_properties(
@@ -162,9 +164,35 @@ def _apply_joint_properties(
         joint.set("limited", "true" if "range" in joint.attrib else "false")
 
 
+def _actuator_elements(robot: ET.Element, drives: Mapping[str, Drive]) -> list[ET.Element]:
+    limits = {
+        joint.attrib["name"]: joint.find("limit[@effort]")
+        for joint in robot.findall("joint[@name]")
+    }
+    elements = []
+    for name, drive in drives.items():
+        # MuJoCo servos take SI controls, so per-radian gains pass through directly.
+        if drive.mode == "position":
+            gains = {"kp": str(drive.kp_Nm_rad), "kv": str(drive.kd_Nms_rad)}
+        elif drive.mode == "velocity":
+            gains = {"kv": str(drive.kv_Nms_rad)}
+        else:
+            continue
+        limit = limits.get(name)
+        raw_effort = limit.attrib["effort"] if limit is not None else None
+        try:
+            effort = float(raw_effort) if raw_effort is not None else None
+            force_range = force_range_attrs(effort)
+        except ValueError as e:
+            raise ConvertError(
+                f"joint {name!r} effort must be a non-negative number, got {raw_effort!r}"
+            ) from e
+        elements.append(ET.Element(drive.mode, name=name, joint=name, **gains, **force_range))
+    return elements
+
+
 def _serialize_model(
-    spec: mujoco.MjSpec, robot: ET.Element, drives: Mapping[str, Drive],
-    contact: str | Path | None,
+    spec: mujoco.MjSpec, actuator_elements: list[ET.Element], contact: str | Path | None,
 ) -> ET.Element:
     _apply_friction(spec, contact)
     model = ET.fromstring(spec.to_xml())
@@ -184,26 +212,11 @@ def _serialize_model(
             if geom.contype or geom.conaffinity:
                 element.set("friction", " ".join(map(str, geom.friction)))
 
-    # MuJoCo servos take SI controls, so per-radian gains pass through directly.
-    actuators = model.find("actuator")
-    limits = {
-        joint.attrib["name"]: joint.find("limit[@effort]")
-        for joint in robot.findall("joint[@name]")
-    }
-    for name, drive in drives.items():
-        if drive.mode == "position":
-            gains = {"kp": str(drive.kp_Nm_rad), "kv": str(drive.kd_Nms_rad)}
-        elif drive.mode == "velocity":
-            gains = {"kv": str(drive.kv_Nms_rad)}
-        else:
-            continue
+    if actuator_elements:
+        actuators = model.find("actuator")
         if actuators is None:
             actuators = ET.SubElement(model, "actuator")
-        limit = limits.get(name)
-        effort = float(limit.attrib["effort"]) if limit is not None else None
-        ET.SubElement(
-            actuators, drive.mode, name=name, joint=name, **gains, **force_range_attrs(effort),
-        )
+        actuators.extend(actuator_elements)
     return model
 
 
@@ -219,6 +232,8 @@ def _write_model(
         compiler = ET.SubElement(extension, "compiler")
     compiler.attrib.update(angle="radian", discardvisual="false", fusestatic="false",
                            meshdir=str(stage / "meshes"))
+    # Validate raw effort before the URDF importer can reject it without the joint name.
+    actuator_elements = _actuator_elements(robot, drives)
     spec = _import_with_base_rule(robot, compiler)
     for sensor in sensors:
         if sensor.type == "imu":
@@ -227,7 +242,7 @@ def _write_model(
                                  ("gyro", mujoco.mjtSensor.mjSENS_GYRO)):
                 spec.add_sensor(name=f"{sensor.name}_{suffix}", type=kind,
                                 objtype=mujoco.mjtObj.mjOBJ_SITE, objname=site.name)
-    model = _serialize_model(spec, robot, drives, contact)
+    model = _serialize_model(spec, actuator_elements, contact)
     _apply_joint_properties(model, robot, drives)
     # The MJCF writer rounds to six significant digits. Keep the imported
     # mass at full precision so reloading preserves the total URDF mass.
