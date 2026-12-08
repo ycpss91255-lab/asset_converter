@@ -304,7 +304,10 @@ ARG GZ_DISTRO=harmonic
 RUN curl -fsSL https://packages.osrfoundation.org/gazebo.gpg -o /usr/share/keyrings/pkgs-osrf-archive-keyring.gpg \
     && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/pkgs-osrf-archive-keyring.gpg] https://packages.osrfoundation.org/gazebo/ubuntu-stable noble main" > /etc/apt/sources.list.d/gazebo-stable.list \
     && apt-get update \
-    && apt-get install -y --no-install-recommends "gz-${GZ_DISTRO}" \
+    && apt-get install -y --no-install-recommends \
+        "gz-${GZ_DISTRO}" \
+        libegl1 \
+        libgl1-mesa-dri \
     && rm -rf /var/lib/apt/lists/*
 
 # Lint tools (from pre-built test-tools image; see TEST_TOOLS_IMAGE at top)
