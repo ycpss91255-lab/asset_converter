@@ -206,6 +206,17 @@ COPY requirements.txt /tmp/requirements.txt
 RUN python3 -m venv /opt/venv \
     && /opt/venv/bin/pip install --no-cache-dir -r /tmp/requirements.txt \
     && rm /tmp/requirements.txt
+# USD snapshots the available schemas when the first stage opens. Point it at
+# the installed Newton manifests even before the application selects Isaac.
+ENV PXR_PLUGINPATH_NAME=/opt/venv/plugInfo.json
+RUN /opt/venv/bin/python - > "$PXR_PLUGINPATH_NAME" <<'PY'
+import json
+from importlib.metadata import files
+
+manifests = [str(path.locate()) for path in files("newton-usd-schemas")
+             if path.name == "plugInfo.json"]
+print(json.dumps({"Includes": manifests}))
+PY
 COPY asset_converter/ /opt/asset_converter/asset_converter/
 ENV PATH="/opt/venv/bin:${PATH}" \
     PYTHONDONTWRITEBYTECODE=1 \

@@ -171,3 +171,19 @@ def test_python_dash_m_isaac_success(urdf, tmp_path):
     assert r.returncode == 0, r.stderr
     assert (out / "r.usda").is_file()
     assert str(out / "r.usda") in r.stdout
+
+
+def test_isaac_dispatch_after_usd_stage_creation(urdf, tmp_path):
+    out = tmp_path / "out"
+    result = subprocess.run(
+        [sys.executable, "-c",
+         "from pxr import Usd\n"
+         "stage = Usd.Stage.CreateInMemory()\n"
+         "stage.DefinePrim('/existing', 'Xform')\n"
+         "from asset_converter.cli import main\n"
+         "raise SystemExit(main())",
+         "model", str(urdf), "--target", "isaac", "-o", str(out)],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert (out / "r.usda").is_file()
