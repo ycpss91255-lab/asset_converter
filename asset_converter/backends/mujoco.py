@@ -16,6 +16,7 @@ import mujoco
 from asset_converter.contact import load_contact
 from asset_converter.frontends.actuation import load_actuation
 from asset_converter.frontends.sensors import load_sensors
+from asset_converter.ir.model import Drive
 from asset_converter.preflight import PreflightError, check_urdf, resolve_mesh_uri
 from asset_converter.world_link import urdf_has_world_link
 
@@ -53,17 +54,44 @@ def _import_with_base_rule(robot: ET.Element, compiler: ET.Element) -> mujoco.Mj
     return spec
 
 
-def _write_model(robot: ET.Element, stage: Path, filename: str) -> None:
+def _serialize_joint_units(spec: mujoco.MjSpec, drives: Mapping[str, Drive]) -> ET.Element:
+    model = ET.fromstring(spec.to_xml())
+    # to_xml() rounds to six significant digits. Use the imported SI bounds
+    # so loading the published MJCF recovers the original joint range.
+    ranges = {joint.name: joint.range for joint in spec.joints if any(joint.range)}
+    for joint in model.iterfind("./worldbody//joint"):
+        bounds = ranges.get(joint.get("name"))
+        if bounds is not None:
+            joint.set("range", " ".join(str(float(value)) for value in bounds))
+
+    # MuJoCo servos take SI controls, so per-radian gains pass through directly.
+    actuators = model.find("actuator")
+    for name, drive in drives.items():
+        if drive.mode == "position":
+            gains = {"kp": str(drive.kp_Nm_rad), "kv": str(drive.kd_Nms_rad)}
+        elif drive.mode == "velocity":
+            gains = {"kv": str(drive.kv_Nms_rad)}
+        else:
+            continue
+        if actuators is None:
+            actuators = ET.SubElement(model, "actuator")
+        ET.SubElement(actuators, drive.mode, name=name, joint=name, **gains)
+    return model
+
+
+def _write_model(
+    robot: ET.Element, stage: Path, filename: str, drives: Mapping[str, Drive],
+) -> None:
     extension = robot.find("mujoco")
     if extension is None:
         extension = ET.SubElement(robot, "mujoco")
     compiler = extension.find("compiler")
     if compiler is None:
         compiler = ET.SubElement(extension, "compiler")
-    compiler.attrib.update(discardvisual="false", fusestatic="false",
+    compiler.attrib.update(angle="radian", discardvisual="false", fusestatic="false",
                            meshdir=str(stage / "meshes"))
     spec = _import_with_base_rule(robot, compiler)
-    model = ET.fromstring(spec.to_xml())
+    model = _serialize_joint_units(spec, drives)
     # The MJCF writer rounds to six significant digits. Keep the imported
     # mass at full precision so reloading preserves the total URDF mass.
     for body in model.iterfind("./worldbody//body"):
@@ -75,7 +103,7 @@ def _write_model(robot: ET.Element, stage: Path, filename: str) -> None:
     model_compiler = model.find("compiler")
     if model_compiler is None:
         model_compiler = ET.SubElement(model, "compiler")
-    model_compiler.attrib.update(meshdir="meshes", inertiafromgeom="false")
+    model_compiler.attrib.update(angle="radian", meshdir="meshes", inertiafromgeom="false")
     xml = stage / filename
     ET.ElementTree(model).write(xml, encoding="utf-8")
     mujoco.MjModel.from_xml_path(str(xml))
@@ -129,8 +157,7 @@ def convert_urdf(
     robot = ET.parse(urdf).getroot()
     if robot.tag != "robot":
         raise ValueError(f"{urdf}: expected a URDF <robot> root")
-    if actuation is not None:
-        load_actuation(actuation, urdf)
+    drives = load_actuation(actuation, urdf) if actuation is not None else {}
     if sensors is not None:
         load_sensors(sensors, {link.get("name") for link in robot.findall("link")})
     if contact is not None:
@@ -145,7 +172,7 @@ def convert_urdf(
         stage.mkdir()
         _stage_meshes(robot, urdf.parent, packages or {}, stage / "meshes")
         try:
-            _write_model(robot, stage, filename)
+            _write_model(robot, stage, filename, drives)
         except (mujoco.FatalError, ValueError) as e:
             raise ValueError(f"cannot convert {urdf}: {e}") from e
         _publish(stage, out, filename)
