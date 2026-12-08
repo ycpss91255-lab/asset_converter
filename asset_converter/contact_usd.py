@@ -23,7 +23,7 @@ from typing import Mapping
 from pxr import Tf, Usd, UsdPhysics, UsdShade
 
 from asset_converter.contact import (
-    ContactError, DEFAULT_FRICTION, MATERIALS_SCOPE, PHYSICS_PURPOSE, _format, _parse,
+    ContactError, DEFAULT_FRICTION, MATERIALS_SCOPE, PHYSICS_PURPOSE, _format, _link_errors, _parse,
 )
 from asset_converter.usd_layers import edit_target_for_layer
 
@@ -80,19 +80,12 @@ def apply_contact(
     links = {
         _link_name(p) for p in stage.Traverse() if p.HasAPI(UsdPhysics.RigidBodyAPI)
     }
-    for name in sorted(set(overrides) - links):
-        errors.append(f"link {name!r}: no such link in {usd_path}")
     with_collision = {
         _link_name(o)
         for p in stage.Traverse()
         if p.HasAPI(UsdPhysics.CollisionAPI) and (o := _owner_link(p))
     }
-    for name in sorted((set(overrides) & links) - with_collision):
-        where = f"link[{index[name]}].link" if name in index else "link"
-        errors.append(
-            f"{where}: link {name!r} has no collision, "
-            "friction has nowhere to be written"
-        )
+    errors.extend(_link_errors(overrides, index, usd_path, links, with_collision))
     if errors:
         raise ContactError(_format(label, errors))
 
