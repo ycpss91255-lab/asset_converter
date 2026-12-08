@@ -9,6 +9,7 @@ from pathlib import Path
 
 from asset_converter.convert import ConvertError
 from asset_converter.loss_report import LossReport
+from asset_converter.world_link import WORLD_LINK_NAME, WorldLinkError, urdf_has_world_link
 
 
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
@@ -34,13 +35,42 @@ def _gz_sdf(option: str, path: Path) -> bytes:
     return result.stdout
 
 
+def _check_link_inertials(robot: ET.Element) -> None:
+    try:
+        urdf_has_world_link(robot)
+    except WorldLinkError as exc:
+        raise ConvertError(str(exc)) from exc
+    parent_by_child = {}
+    joint_types_by_parent = {}
+    for joint in robot.findall("joint"):
+        parent = joint.find("parent")
+        child = joint.find("child")
+        if parent is None or child is None:
+            continue  # gz reports malformed joints.
+        name = parent.get("link")
+        parent_by_child[child.get("link")] = name
+        joint_types_by_parent.setdefault(name, set()).add(joint.get("type"))
+
+    for link in robot.findall("link"):
+        if link.find("inertial") is not None:
+            continue
+        name = link.get("name")
+        # sdformat can merge a fixed child's inertia into an empty base frame,
+        # and treats a fixed joint from world as an anchor.
+        if (
+            len(link) == 0
+            and parent_by_child.get(name) in (None, WORLD_LINK_NAME)
+            and joint_types_by_parent.get(name) == {"fixed"}
+        ):
+            continue
+        raise ConvertError(f"URDF link {name!r} has no <inertial>")
+
+
 def _parse_urdf(urdf: Path, stage: Path) -> ET.Element:
     with tempfile.TemporaryDirectory(dir=stage) as tmp:
         source = Path(tmp) / urdf.name
         shutil.copyfile(urdf, source)
-        for link in ET.parse(source).getroot().findall("link"):
-            if link.find("inertial") is None:
-                raise ConvertError(f"URDF link {link.get('name')!r} has no <inertial>")
+        _check_link_inertials(ET.parse(source).getroot())
         stdout = _gz_sdf("-p", source)
 
     try:
