@@ -1,4 +1,5 @@
 import math
+import re
 import subprocess
 import sys
 
@@ -85,13 +86,13 @@ def test_model_missing_urdf_exit1(tmp_path, capsys):
     assert "nope.urdf" in capsys.readouterr().err
 
 
-def test_gazebo_not_implemented_exit2_no_output(urdf, tmp_path, capsys):
-    out = tmp_path / "out"
-    rc = main(["model", str(urdf), "--target", "gazebo", "-o", str(out)])
-    err = capsys.readouterr().err
-    assert rc == 2
-    assert "gazebo" in err
-    assert not out.exists()
+def test_gazebo_missing_gz_raises_convert_error(urdf, tmp_path, monkeypatch):
+    from asset_converter.cli import convert_model
+    from asset_converter.convert import ConvertError
+
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(ConvertError, match=r"\bgz\b"):
+        convert_model("gazebo", urdf, tmp_path / "out")
 
 
 def test_target_required_exit2(urdf, tmp_path):
@@ -121,35 +122,42 @@ def test_package_bad_format_exit2(urdf, tmp_path, bad, capsys):
     assert not out.exists()
 
 
-def test_package_repeatable_and_passed(urdf, tmp_path, monkeypatch):
+@pytest.mark.parametrize("target", ["isaac", "gazebo"])
+def test_package_repeatable_and_passed(urdf, tmp_path, monkeypatch, target):
     import asset_converter.cli as cli
 
     seen = {}
 
-    def fake(urdf_path, out_dir, packages=None, **kw):
+    def fake(target, urdf_path, out_dir, packages=None, **kw):
+        seen["target"] = target
         seen["packages"] = dict(packages)
         seen.update(kw)
         return out_dir
 
-    monkeypatch.setattr(cli, "convert_urdf", fake)
-    rc = main(["model", str(urdf), "--target", "isaac", "-o", str(tmp_path / "o"),
+    monkeypatch.setattr(cli, "convert_model", fake)
+    rc = main(["model", str(urdf), "--target", target, "-o", str(tmp_path / "o"),
                "--package", "a=/x/a", "--package", "b=/x/b=c",
                "--sensors", "s.toml", "--contact", "c.toml"])
     assert rc == 0
+    assert seen["target"] == target
     assert seen["packages"] == {"a": "/x/a", "b": "/x/b=c"}
     assert seen["sensors"] == "s.toml"
     assert seen["contact"] == "c.toml"
     assert seen["actuation"] is None
 
 
-def test_python_dash_m_gazebo_exit2(urdf, tmp_path):
+def test_python_dash_m_gazebo_missing_gz_exit1(urdf, tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path))
     r = subprocess.run(
         [sys.executable, "-m", "asset_converter", "model", str(urdf),
          "--target", "gazebo", "-o", str(tmp_path / "o")],
         capture_output=True, text=True,
     )
-    assert r.returncode == 2
-    assert "gazebo" in r.stderr
+    assert r.returncode == 1, r.stderr
+    assert len(r.stderr.splitlines()) == 1
+    assert re.search(r"\bgz\b", r.stderr)
+    assert "not implemented" not in r.stderr.lower()
+    assert not r.stdout
     assert not (tmp_path / "o").exists()
 
 

@@ -378,12 +378,12 @@ def test_post_step_failure_keeps_existing_output_untouched(tmp_path):
 
 
 def test_any_post_step_failure_leaves_no_output(tmp_path, monkeypatch):
-    import asset_converter.convert as conv
+    from asset_converter import isaac
 
     def boom(*a, **k):
         raise RuntimeError("late failure")
 
-    monkeypatch.setattr(conv, "apply_drives", boom)
+    monkeypatch.setattr(isaac, "apply_drives", boom)
     urdf = tmp_path / "r.urdf"
     urdf.write_text(_urdf(f'<link name="b">{_INERTIAL}</link>'))
     with pytest.raises(RuntimeError, match="late failure"):
