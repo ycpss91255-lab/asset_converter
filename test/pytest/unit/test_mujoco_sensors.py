@@ -159,14 +159,19 @@ def test_mujoco_lidar_report_records_minimum_rate_and_no_hit(sensor_rig, tmp_pat
     assert minimum["reason"] == "MJCF rangefinders have no minimum distance and return -1 on a miss"
 
 
-def test_mujoco_3d_lidar_error_cites_compile_benchmark(sensor_rig, tmp_path):
+def test_mujoco_3d_lidar_error_reports_compile_cost(sensor_rig, tmp_path):
     sensors = _sensor_config(tmp_path, "3d_lidar", samples=1800, channels=16,
                              min_angle_rad=-math.pi, max_angle_rad=math.pi,
                              vertical_min_angle_rad=-0.25, vertical_max_angle_rad=0.25,
                              range_min_m=0.2, range_max_m=7.5)
-    with pytest.raises(ConvertError, match=r"(?:#|/issues/)144\b") as exc:
+    with pytest.raises(ConvertError) as exc:
         convert_urdf(sensor_rig, tmp_path / "out", sensors=sensors)
-    assert "280 s" in str(exc.value)
+    message = str(exc.value).splitlines()
+    assert message[0] == (
+        "UNSUPPORTED 3d_lidar 'front': MJCF has no multi-channel lidar; "
+        "compiling individual rays scales quadratically (280 s for 1800 x 16 rays)"
+    )
+    assert message[1] == "Benchmark: https://github.com/ycpss91255-lab/asset_converter/issues/144"
 
 
 def test_mujoco_lidar_accepts_1800_rays(sensor_rig, tmp_path):

@@ -27,8 +27,8 @@ def check_sensors(sensors: tuple[Sensor, ...], report: LossReport) -> None:
         if sensor.type == "3d_lidar":
             raise ConvertError(
                 f"UNSUPPORTED 3d_lidar {sensor.name!r}: MJCF has no multi-channel lidar; "
-                "compiling individual rays scales quadratically (280 s for 1800 x 16 rays, "
-                "https://github.com/ycpss91255-lab/asset_converter/issues/144)"
+                "compiling individual rays scales quadratically (280 s for 1800 x 16 rays)\n"
+                "Benchmark: https://github.com/ycpss91255-lab/asset_converter/issues/144"
             )
         if sensor.type == "2d_lidar":
             samples = sensor.spec["samples"]
