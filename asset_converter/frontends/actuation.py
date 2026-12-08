@@ -148,7 +148,7 @@ def load_actuation(
         if len(errors) > start or len(gains) != len(_REQUIRED[mode]):
             continue
         try:
-            drive = Drive(mode, **gains, extras=extras)
+            drive = Drive(mode, extras=extras, **gains)
         except IRError as e:
             errors.append(f"{where}.{e.field}: {e.message}")
         else:

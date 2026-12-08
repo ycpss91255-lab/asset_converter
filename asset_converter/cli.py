@@ -66,7 +66,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             product = convert_urdf(
                 args.urdf, args.output, packages=dict(args.package),
                 contact=args.contact, actuation=args.actuation,
-                sensors=args.sensors,
+                sensors=args.sensors, strict=args.strict,
             )
         else:
             product = convert_model(
