@@ -8,18 +8,22 @@ Collects *all* problems before conversion instead of failing on the first:
   and absolute paths)
 * ``package://`` name not present in the package map
 * OBJ whose ``mtllib`` file is missing
+* unexpanded xacro expressions (``${...}`` / ``$(...)``) in any attribute;
+  xacro expansion is the caller's job, not done here
 
 Pure stdlib; no pxr required.
 """
 
 from __future__ import annotations
 
+import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Mapping
 from urllib.parse import unquote, urlparse
 
 SUPPORTED_MESH_EXTENSIONS = (".stl", ".obj", ".dae")
+_XACRO_EXPR = re.compile(r"\$\{[^}]*\}|\$\([^)]*\)")
 
 
 class PreflightError(ValueError):
@@ -76,6 +80,13 @@ def check_urdf(
 
     packages = packages or {}
     problems: list[str] = []
+    for el in root.iter():
+        for attr, value in el.attrib.items():
+            if _XACRO_EXPR.search(value):
+                problems.append(
+                    f"unexpanded xacro expression in <{el.tag}> "
+                    f"{attr}=\"{value}\" (expand xacro before converting)"
+                )
     for mesh in root.iter("mesh"):
         uri = mesh.get("filename")
         if not uri:

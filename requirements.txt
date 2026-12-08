@@ -1,0 +1,9 @@
+# Converter runtime dependencies (installed in the Dockerfile devel stage).
+# usd-core comes with urdf-usd-converter; do not pin it separately, a
+# mismatched usd-core breaks the converter's usdex import.
+urdf-usd-converter==0.4.0
+# seed/sensors_prim.py loads sensor configs with yaml.
+PyYAML>=6,<7
+# urdf-usd-converter 0.4.0 requires tinyobjloader>=2.0.0rc13 but calls
+# tinyobjloader.ObjReader, which 2.0.1 removed (import fails). Pin the rc.
+tinyobjloader==2.0.0rc13

@@ -433,3 +433,12 @@ def test_new_output_dir_gets_the_umask_default_mode(tmp_path):
     out = tmp_path / "out"
     convert_urdf(urdf, out)
     assert (out.stat().st_mode & 0o777) == (0o777 & ~umask)
+
+
+def test_unexpanded_xacro_fails_before_output(tmp_path):
+    urdf = tmp_path / "r.urdf"
+    urdf.write_text('<robot name="r"><link name="${namespace}base"/></robot>')
+    with pytest.raises(PreflightError, match=r"\$\{namespace\}base") as e:
+        convert_urdf(urdf, tmp_path / "out")
+    assert not isinstance(e.value, ConvertError)
+    assert not (tmp_path / "out").exists()

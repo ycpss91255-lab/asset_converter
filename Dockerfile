@@ -193,6 +193,24 @@ COPY --chown="${USER}":"${GROUP}" --chmod=0755 .base/dist/config "${CONFIG_DIR}"
 # pull). Files here overlay matching paths from layer 1.
 COPY --chown="${USER}":"${GROUP}" --chmod=0755 "${CONFIG_SRC}" "${CONFIG_DIR}"
 
+# Converter runtime (repo-owned). `just docker run` enters this stage, so the
+# runtime deps live here (absolute /opt path, see the convention below), not
+# only in devel-test. Python comes from the Ubuntu base image (3.12). pytest
+# stays in devel-test. asset_converter is also baked at /opt/asset_converter
+# for import; with the workspace mounted at ~/work the cwd copy takes
+# precedence for `python -m asset_converter`.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3-venv \
+    && rm -rf /var/lib/apt/lists/*
+COPY requirements.txt /tmp/requirements.txt
+RUN python3 -m venv /opt/venv \
+    && /opt/venv/bin/pip install --no-cache-dir -r /tmp/requirements.txt \
+    && rm /tmp/requirements.txt
+COPY asset_converter/ /opt/asset_converter/asset_converter/
+ENV PATH="/opt/venv/bin:${PATH}" \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONPATH=/opt/asset_converter
+
 USER "${USER}"
 
 # WORKDIR is a Docker directive: it interpolates build-time ARG / ENV
@@ -323,18 +341,11 @@ COPY .base/dist/test/bats/smoke/devel-test/ /smoke_test/
 COPY test/bats/smoke/shared/                /smoke_test/
 COPY test/bats/smoke/devel-test/            /smoke_test/
 
-# pytest suite (repo-owned). Test-time only: the venv and the pytest
-# dependencies live in this ephemeral -test stage, not in `devel`. Python
-# comes from the Ubuntu base image (3.12, satisfies the 3.11+ requirement).
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends python3-venv \
-    && rm -rf /var/lib/apt/lists/*
+# pytest suite (repo-owned). Test-time only: pytest lives in this ephemeral
+# -test stage, not in `devel`. The venv and runtime deps come from `devel`.
 COPY test/pytest/requirements.txt /tmp/pytest-requirements.txt
-RUN python3 -m venv /opt/venv \
-    && /opt/venv/bin/pip install --no-cache-dir -r /tmp/pytest-requirements.txt
-ENV PATH="/opt/venv/bin:${PATH}" \
-    PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONPATH=/pytest_pkg:/pytest_seed
+RUN /opt/venv/bin/pip install --no-cache-dir -r /tmp/pytest-requirements.txt
+ENV PYTHONPATH=/pytest_pkg:/pytest_seed
 COPY asset_converter/ /pytest_pkg/asset_converter/
 # seed/ is reference code, host-importable (no Isaac); covered by pytest.
 COPY seed/ /pytest_seed/
