@@ -1,6 +1,6 @@
 # asset_converter
 
-URDF + TOML 转 USD 转换工具。在官方 urdf-usd-converter 基础上补充：TOML 驱动的 DriveAPI、传感器 prim 创建、world link 处理（fixed vs floating）、凹面碰撞体预处理。
+URDF + TOML 转 USD 转换工具。在官方 urdf-usd-converter 基础上补充：TOML 驱动的 DriveAPI、传感器 prim 创建、world link 处理（fixed vs floating）、碰撞网格近似设置。
 
 ## 当前状态
 
@@ -33,6 +33,27 @@ just docker run -- python -m asset_converter model <robot.urdf> --target isaac -
 - `--package NAME=PATH` 对应 `package://NAME` 的根目录，可重复。
 - TOML 文件均为可选，不会自动搜索。
 - Exit code：`0` 成功；`1` 转换或验证失败（消息指出文件或字段，不打印 traceback，不留输出）；`2` 用法错误。
+
+### 碰撞网格近似方式
+
+在 `--contact config/contact.toml` 中，`approximation` 可设为 `convex_hull`（默认）、`convex_decomposition` 或 `none`。具名 URDF 碰撞体的设置优先于连杆设置，其次才采用模型默认值。下例让托盘使用凸分解，只有边缘使用凸包。
+
+```toml
+schema_version = "1.0"
+
+[collision.default]
+approximation = "convex_hull"
+
+[collision.link.tray]
+approximation = "convex_decomposition"
+
+[collision.link.tray.collision.rim]
+approximation = "convex_hull"
+```
+
+Isaac 会将 `convexHull`、`convexDecomposition` 或 `none` 写入 `Payload/Physics.usda` 的 `physics:approximation`。原始三角网格（`none`）仅适用于静态或运动学刚体。对基本形状指定此字段时会发出警告并跳过。
+
+MuJoCo 对每个网格取凸包。若要保留凹槽，请在同一 URDF 连杆上提供多个预先分解的凸碰撞体。对单一网格指定另外两种设置会报告转换损失并终止。Gazebo 由物理引擎处理碰撞网格。要求凸包而默认 DART 保留凹面时，会在损失报告中记录差异；另外两种设置则记为由引擎决定。
 
 ### 颜色变体
 

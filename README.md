@@ -1,6 +1,6 @@
 # asset_converter
 
-URDF + TOML to USD conversion tooling. Supplements the official urdf-usd-converter with: DriveAPI from TOML, sensor prim creation, world link handling (fixed vs floating), concave collision pre-processing.
+URDF + TOML to USD conversion tooling. Supplements the official urdf-usd-converter with: DriveAPI from TOML, sensor prim creation, world link handling (fixed vs floating), mesh collision approximation.
 
 ## Current status
 
@@ -33,6 +33,27 @@ just docker run -- python -m asset_converter model <robot.urdf> --target isaac -
 - `--package NAME=PATH` maps a `package://NAME` root and can be repeated.
 - The TOML files are optional and are never searched for automatically.
 - Exit codes: `0` success; `1` conversion or validation failure (message names the file or field, no traceback, no output left behind); `2` usage error.
+
+### Mesh collision approximation
+
+In `--contact config/contact.toml`, set `approximation` to `convex_hull` (the default), `convex_decomposition`, or `none`. A named URDF collision overrides its link setting, which overrides the model default. In this example, the tray requests decomposition except for its rim.
+
+```toml
+schema_version = "1.0"
+
+[collision.default]
+approximation = "convex_hull"
+
+[collision.link.tray]
+approximation = "convex_decomposition"
+
+[collision.link.tray.collision.rim]
+approximation = "convex_hull"
+```
+
+Isaac writes `convexHull`, `convexDecomposition`, or `none` to `physics:approximation` in `Payload/Physics.usda`. The raw triangle mesh (`none`) requires a static or kinematic body. An explicit setting on a primitive produces a warning.
+
+MuJoCo uses each mesh’s convex hull. For a non-hull request, supply the concave part as multiple convex URDF collision pieces on the same link. A single mesh produces a conversion loss and an error. Gazebo leaves mesh collisions to its physics engine. The loss report records that default DART retains concavity when a hull was requested, and records engine-dependent behavior for the other two settings.
 
 ### Color variants
 

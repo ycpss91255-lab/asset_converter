@@ -1,6 +1,6 @@
 # asset_converter
 
-URDF + TOML から USD への変換ツール。公式 urdf-usd-converter を補完し、TOML 駆動の DriveAPI、センサー prim 作成、world link 処理（fixed vs floating）、凹面コリジョン前処理を追加。
+URDF + TOML から USD への変換ツール。公式 urdf-usd-converter を補完し、TOML 駆動の DriveAPI、センサー prim 作成、world link 処理（fixed vs floating）、衝突メッシュの近似設定を追加。
 
 ## 現在の状態
 
@@ -33,6 +33,27 @@ just docker run -- python -m asset_converter model <robot.urdf> --target isaac -
 - `--package NAME=PATH` は `package://NAME` のルートに対応し、繰り返し指定できます。
 - TOML ファイルはすべて任意で、自動検索はしません。
 - 終了コード：`0` 成功、`1` 変換または検証の失敗（メッセージにファイルまたはフィールドを表示、traceback なし、出力は残さない）、`2` 使い方の誤り。
+
+### 衝突メッシュの近似
+
+`--contact config/contact.toml` の `approximation` には `convex_hull`（既定値）、`convex_decomposition`、`none` を指定できます。名前付きの URDF collision に個別設定があればそれを優先し、次にリンクの設定、最後にモデルの既定値を使います。この例ではトレイに凸分解を指定し、縁だけを凸包にします。
+
+```toml
+schema_version = "1.0"
+
+[collision.default]
+approximation = "convex_hull"
+
+[collision.link.tray]
+approximation = "convex_decomposition"
+
+[collision.link.tray.collision.rim]
+approximation = "convex_hull"
+```
+
+Isaac は `Payload/Physics.usda` の `physics:approximation` に `convexHull`、`convexDecomposition`、`none` を書き込みます。元の三角形メッシュ（`none`）を使えるのは静的またはキネマティックな剛体だけです。プリミティブに指定すると警告が出て、その指定はスキップされます。
+
+MuJoCo はメッシュごとに凸包を使います。くぼみを表現するには、あらかじめ凸形状に分割し、同じ URDF リンクに複数の collision として記述してください。単一のメッシュに凸包以外を指定すると、変換損失が報告され、変換が終了します。Gazebo の衝突形状は物理エンジンが決めます。凸包を指定しても既定の DART が凹形状を保持する場合はその差を、残りの二つの設定では挙動がエンジンに依存することを損失レポートに記録します。
 
 ### カラーバリアント
 
