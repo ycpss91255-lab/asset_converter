@@ -2,7 +2,7 @@ import math
 import textwrap
 
 import pytest
-from pxr import Usd, UsdPhysics
+from pxr import Sdf, Usd, UsdPhysics
 
 from asset_converter.convert import convert_urdf
 from asset_converter.drive import urdf_joint_name
@@ -96,13 +96,46 @@ def test_without_actuation_toml_urdf_defaults_are_kept(tmp_path):
     assert drives["rj"]["angular"][1] == pytest.approx(0.5 * math.pi / 180)
 
 
+def test_isaac_writes_armature_on_configured_joints(tmp_path, capsys):
+    cases = [("rj", "angular", 0.012), ("pj", "linear", 0.0)]
+    toml = 'schema_version = "1.0"\n'
+    for name, _, value in cases:
+        toml += (f'[[joint]]\njoint = "{name}"\nmode = "effort"\n'
+                 f'[joint.extras]\narmature_kgm2 = {value}\n')
+    urdf, actuation = _write(tmp_path, toml)
+    out = convert_urdf(urdf, tmp_path / "out", actuation=actuation)
+    stage = Usd.Stage.Open(str(out))
+    joints = {urdf_joint_name(p): p for p in stage.Traverse() if p.IsA(UsdPhysics.Joint)}
+    for name, axis, value in cases:
+        prim = joints[name]
+        schemas = prim.GetMetadata("apiSchemas").GetAppliedItems()
+        assert "PhysxJointAPI" in schemas
+        assert f"PhysicsDriveAPI:{axis}" in schemas
+        attr = prim.GetAttribute("physxJoint:armature")
+        assert attr and attr.HasAuthoredValueOpinion()
+        assert not attr.IsCustom()
+        assert attr.GetTypeName() == Sdf.ValueTypeNames.Float
+        assert attr.Get() == pytest.approx(value)
+    unconfigured = joints["free"].GetAttribute("physxJoint:armature")
+    assert not (unconfigured and unconfigured.HasAuthoredValueOpinion())
+    assert "conversion-loss:" not in capsys.readouterr().err
+
+
 @pytest.mark.parametrize(
-    "joint, needle",
-    [("ghost", "no joint 'ghost'"), ("fx", "fixed joint"), ("mim", "mimic joint")],
+    "joint, needle, extras",
+    [
+        ("ghost", "no joint 'ghost'", ""),
+        ("fx", "fixed joint", ""),
+        ("mim", "mimic joint", ""),
+        pytest.param("ghost", "no joint 'ghost'", "[joint.extras]\narmature_kgm2 = 0.012\n",
+                     id="armature-missing-joint"),
+        pytest.param("fx", "'fx' is a fixed joint", "[joint.extras]\narmature_kgm2 = 0.012\n",
+                     id="armature-fixed-joint"),
+    ],
 )
-def test_invalid_actuation_fails_before_conversion(tmp_path, joint, needle):
+def test_invalid_actuation_fails_before_conversion(tmp_path, joint, needle, extras):
     urdf, toml = _write(
-        tmp_path, f'schema_version = "1.0"\n[[joint]]\njoint = "{joint}"\nmode = "effort"\n'
+        tmp_path, f'schema_version = "1.0"\n[[joint]]\njoint = "{joint}"\nmode = "effort"\n{extras}'
     )
     with pytest.raises(ActuationError, match="actuation.toml") as e:
         convert_urdf(urdf, tmp_path / "out", actuation=toml)

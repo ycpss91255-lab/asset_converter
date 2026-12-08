@@ -26,10 +26,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Mapping
 
-from pxr import Tf, Usd, UsdPhysics
+from pxr import Sdf, Tf, Usd, UsdPhysics
 
 from asset_converter.ir.model import Drive
-from asset_converter.ir.units import per_rad_to_per_deg
+from asset_converter.ir.units import check_number, per_rad_to_per_deg
 from asset_converter.usd_layers import defining_target
 
 DAMPING_ATTR = "newton:damping"
@@ -149,6 +149,7 @@ def apply_drives(
     the URDF-derived defaults: listed joints get their mode's drive, every
     other actuated joint is passive (no DriveAPI). Not combinable with
     ``overrides``. With ``actuation=None`` the URDF defaults (#21) apply.
+    A configured armature is joint inertia and applies even in passive mode.
     """
     if actuation is not None and overrides:
         raise DriveError("overrides and actuation cannot be combined")
@@ -178,6 +179,15 @@ def apply_drives(
         params = defaults_from_urdf_attrs(prim)
         if actuation is not None:
             drive = actuation.get(name, Drive("passive"))
+            if "armature_kgm2" in drive.extras:
+                value = check_number(drive.extras["armature_kgm2"], f"{name}.armature_kgm2")
+                target = defining_target(prim, DriveError)
+                with Usd.EditContext(stage, target):
+                    # Add the schema token to the listOp even when usd-core lacks PhysxSchema.
+                    prim.AddAppliedSchema("PhysxJointAPI")
+                    prim.CreateAttribute("physxJoint:armature", Sdf.ValueTypeNames.Float,
+                                         custom=False).Set(value)
+                layers.add(target.GetLayer())
             params = params_from_ir(drive, drive_axis(prim), params.max_force)
             if params is None:
                 continue
