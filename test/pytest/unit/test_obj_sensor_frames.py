@@ -1,7 +1,6 @@
 """Regression tests pinning urdf-usd-converter 0.4.0 behaviour for OBJ meshes
-and sensor frame links (D455-style), plus how apply_world_link_rule and
-apply_drives behave on that output. Test-only: no production code involved
-beyond the two post-processing entry points."""
+and sensor frame links (D455-style), including Isaac preflight and USD
+post-processing."""
 
 import subprocess
 
@@ -106,6 +105,30 @@ def d455(tmp_path):
     urdf = tmp_path / "d.urdf"
     urdf.write_text(D455)
     return urdf, tmp_path / "out"
+
+
+def test_isaac_preflight_preserves_massless_frames_and_layer_bytes(d455, tmp_path):
+    from asset_converter.convert import convert_urdf
+    from asset_converter.isaac import convert_into
+    from asset_converter.loss_report import LossReport
+
+    urdf, out = d455
+    # Run the existing Isaac backend directly as the reference without preflight.
+    reference = tmp_path / "reference"
+    reference.mkdir()
+    convert_into(urdf, reference, packages=None, contact=None, drives=None,
+                 sensor_list=None, report=LossReport(target="isaac"))
+
+    usd = convert_urdf(urdf, out)
+    stage = Usd.Stage.Open(str(usd))
+    frame = stage.GetPrimAtPath("/d/Geometry/base_link/camera_link/camera_color_optical_frame")
+    assert frame.IsA(UsdGeom.Xform)
+    assert not frame.HasAPI(UsdPhysics.RigidBodyAPI)
+
+    def files(root):
+        return {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+    assert files(out) == files(reference)
 
 
 def _world(prim):
