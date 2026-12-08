@@ -24,10 +24,10 @@ def _material_value(value, link, material_names):
             raise ConvertError(f"link {link!r}: unknown URDF material {value!r}")
         return value
     rgb = value.get("diffuse_rgb") if isinstance(value, dict) else None
-    if not (isinstance(rgb, list) and len(rgb) == 3 and all(
-        type(c) in (int, float) and 0 <= c <= 1 for c in rgb
-    )):
-        raise ConvertError(f"link {link!r}: expected material name or diffuse_rgb in [0, 1]")
+    if not isinstance(rgb, list) or len(rgb) != 3:
+        raise ConvertError(f"link {link!r}: expected material name or diffuse_rgb with 3 components")
+    if not all(type(c) in (int, float) and 0 <= c <= 1 for c in rgb):
+        raise ConvertError(f"link {link!r}: diffuse_rgb components must be numbers in [0, 1]")
     return tuple(rgb)
 
 
@@ -96,12 +96,12 @@ def _preview_material(stage, path, rgb):
     return material
 
 
-def _material_paths(scope):
+def _material_paths(scope, predicate=Usd.PrimDefaultPredicate):
     if not scope:
         return {}
     return {
         prim.GetDisplayName() or prim.GetName(): prim.GetPath()
-        for prim in scope.GetChildren() if prim.IsA(UsdShade.Material)
+        for prim in scope.GetFilteredChildren(predicate) if prim.IsA(UsdShade.Material)
     }
 
 
@@ -118,7 +118,10 @@ def _named_materials(stage, root, usd_path, variants):
         asset = "./Payload/MaterialsLibrary.usdc"
         library_file = usd_path.parent / asset
         library = Usd.Stage.Open(str(library_file)) if library_file.is_file() else None
-        sources = _material_paths(library.GetDefaultPrim()) if library else {}
+        # The library's class prim makes its materials abstract until referenced.
+        sources = _material_paths(
+            library.GetDefaultPrim() if library else None, Usd.PrimIsActive & Usd.PrimIsDefined
+        )
         scope = UsdGeom.Scope.Define(stage, root.GetPath().AppendChild("ColorMaterials"))
         for name in sorted(missing):
             if name not in sources:

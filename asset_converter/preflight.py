@@ -91,8 +91,8 @@ def check_urdf(
     packages: Mapping[str, str | Path] | None = None,
     *,
     target: Literal["isaac", "gazebo", "mujoco"] = "isaac",
-) -> None:
-    """Raise PreflightError listing all problems found for the target."""
+) -> ET.Element:
+    """Return the URDF root or raise PreflightError listing the target's problems."""
     urdf_path = Path(urdf_path)
     try:
         root = ET.parse(str(urdf_path)).getroot()
@@ -138,3 +138,4 @@ def check_urdf(
                 )
     if problems:
         raise PreflightError(problems)
+    return root

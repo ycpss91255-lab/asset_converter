@@ -1,6 +1,9 @@
 """Isaac color variants, exercised through the published layered USD."""
 
+import re
 import subprocess
+import xml.etree.ElementTree as ET
+from pathlib import Path
 
 import pytest
 from pxr import Usd, UsdGeom, UsdPhysics, UsdShade
@@ -61,8 +64,8 @@ def pallet(tmp_path):
     return urdf, variants
 
 
-def _cli(urdf, out, variants=None):
-    args = ["model", str(urdf), "--target", "isaac", "-o", str(out)]
+def _cli(urdf, out, variants=None, *, target="isaac"):
+    args = ["model", str(urdf), "--target", target, "-o", str(out)]
     if variants is not None:
         args.extend(["--variants", str(variants)])
     return main(args)
@@ -115,6 +118,31 @@ def test_switch_color_changes_bound_visual_materials(pallet, tmp_path):
     assert len(deck_materials) == 3
 
 
+def test_variant_references_unbound_urdf_material_from_library(pallet, tmp_path):
+    urdf, variants = pallet
+    robot = ET.parse(urdf)
+    robot.find(".//link[@name='marker']/visual/material").set("name", "green")
+    robot.write(urdf)
+
+    out = tmp_path / "out"
+    assert _cli(urdf, out, variants) == 0
+    stage = Usd.Stage.Open(str(out / "pallet.usda"))
+    root = stage.GetDefaultPrim()
+    stage.SetEditTarget(stage.GetSessionLayer())
+    assert root.GetVariantSets().GetVariantSet("color").SetVariantSelection("white")
+    path, diffuse = _visual_material(stage, UsdGeom.Cube)
+    assert path.GetParentPath() == root.GetPath().AppendChild("ColorMaterials")
+    assert diffuse == pytest.approx((1, 1, 1))
+    references = stage.GetPrimAtPath(path).GetMetadata("references")
+    assert references
+    reference, = references.GetAppliedItems()
+    assert Path(reference.assetPath) == Path("Payload/MaterialsLibrary.usdc")
+    library = Usd.Stage.Open(str(out / reference.assetPath))
+    source = library.GetPrimAtPath(reference.primPath)
+    assert source.IsA(UsdShade.Material)
+    assert (source.GetDisplayName() or source.GetName()) == "enamel"
+
+
 def _output_bytes(out):
     return {p.relative_to(out): p.read_bytes() for p in out.rglob("*") if p.is_file()}
 
@@ -165,3 +193,50 @@ def test_invalid_variants_report_conversion_error(pallet, tmp_path, capsys, old,
     with pytest.raises(ConvertError, match=problem):
         convert_model("isaac", urdf, out, variants=variants)
     assert not out.exists()
+
+
+@pytest.mark.parametrize("target", ["mujoco", "gazebo"])
+def test_variants_require_isaac_target(pallet, tmp_path, capsys, target):
+    urdf, variants = pallet
+    assert _cli(urdf, tmp_path / "out", variants, target=target) == 1
+    assert "--variants requires --target isaac" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("rgb", "problem"), [
+    pytest.param("[-0.1, 0, 1]", r"\[0, 1\]", id="below-zero"),
+    pytest.param("[0, 0, 1.1]", r"\[0, 1\]", id="above-one"),
+    pytest.param("[0, 1]", r"\b(?:3|three)\b", id="too-few-components"),
+    pytest.param("[0, 0, 1, 1]", r"\b(?:3|three)\b", id="too-many-components"),
+])
+def test_invalid_diffuse_rgb_reports_constraint(pallet, tmp_path, capsys, rgb, problem):
+    urdf, variants = pallet
+    variants.write_text(_VARIANTS.replace("[0, 0, 1]", rgb, 1))
+    assert _cli(urdf, tmp_path / "out", variants) == 1
+    err = capsys.readouterr().err
+    assert any("diffuse_rgb" in line and re.search(problem, line) for line in err.splitlines()), err
+
+
+def test_variants_report_toml_syntax_error(pallet, tmp_path, capsys):
+    urdf, variants = pallet
+    variants.write_text("schema_version = ]\n")
+    assert _cli(urdf, tmp_path / "out", variants) == 1
+    err = capsys.readouterr().err
+    assert str(variants) in err
+    assert "Invalid value" in err and "line 1" in err
+
+
+def test_variants_report_unsupported_schema_version(pallet, tmp_path, capsys):
+    urdf, variants = pallet
+    variants.write_text(_VARIANTS.replace('schema_version = "1.0"', 'schema_version = "2.0"'))
+    assert _cli(urdf, tmp_path / "out", variants) == 1
+    assert "schema_version must be '1.0'" in capsys.readouterr().err
+
+
+def test_variants_reject_binding_to_collision_only_link(pallet, tmp_path, capsys):
+    urdf, variants = pallet
+    robot = ET.parse(urdf)
+    deck = robot.find(".//link[@name='deck']")
+    deck.remove(deck.find("visual"))
+    robot.write(urdf)
+    assert _cli(urdf, tmp_path / "out", variants) == 1
+    assert "link 'deck' has no visual geometry" in capsys.readouterr().err

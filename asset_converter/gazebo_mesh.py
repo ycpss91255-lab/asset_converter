@@ -7,6 +7,7 @@ import shutil
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Mapping
 from pathlib import Path
+from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 from asset_converter.convert import ConvertError
 from asset_converter.preflight import obj_material_libraries, resolve_mesh_uri
@@ -21,13 +22,17 @@ _MAP_OPTIONS = re.compile(
 _TEXTURE_DIRECTIVES = {"bump", "disp", "decal", "refl", "norm"}
 
 
-def _copy_asset(
-    source: Path, meshes: Path, rewrite: Callable[[str, Path, Path], str] | None = None,
-) -> str:
+def _asset_destination(source: Path, meshes: Path) -> Path:
     # Hash the source path because identical OBJ text in different directories
     # can reference different material libraries with the same filename.
     digest = hashlib.sha256(os.fsencode(source.parent.resolve() / source.name)).hexdigest()
-    destination = meshes / (digest + source.suffix.lower())
+    return meshes / (digest + source.suffix.lower())
+
+
+def _copy_asset(
+    source: Path, meshes: Path, rewrite: Callable[[str, Path, Path], str] | None = None,
+) -> str:
+    destination = _asset_destination(source, meshes)
     if destination.exists():
         return destination.name
 
@@ -68,21 +73,81 @@ def _bundle_texture(line: str, base: Path, meshes: Path) -> str:
     return f"{directive} {options}{name}\n"
 
 
+def _use_default_namespaces(element: ET.Element, inherited: str = "") -> None:
+    # Gazebo's COLLADA reader looks up unprefixed element names. Keep namespace
+    # changes on extension elements local to their subtrees.
+    qualified, _, local_name = element.tag.rpartition("}")
+    element.tag = local_name
+    namespace = qualified.removeprefix("{")
+    if namespace != inherited:
+        element.set("xmlns", namespace)
+    for child in element:
+        if isinstance(child.tag, str):
+            _use_default_namespaces(child, namespace)
+
+
+def _bundle_dae(source: Path, meshes: Path, packages: Mapping[str, Path]) -> str:
+    destination = _asset_destination(source, meshes)
+    if destination.exists():
+        return destination.name
+
+    # TreeBuilder retains comments inside the document element.
+    parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True))
+    tree = ET.parse(source, parser=parser)
+    root = tree.getroot()
+    namespace = root.tag.rpartition("}")[0].removeprefix("{")
+    ns = {"": namespace}
+    changed = False
+    for init in root.iterfind("library_images/image/init_from", ns):
+        # 1.4 stores the URI as text. In 1.5 only <ref> names an external file.
+        node = init.find("ref", ns) if any(isinstance(child.tag, str) for child in init) else init
+        if node is None:
+            continue
+        # A comment can split the URI between the element text and comment tails.
+        comments = [child for child in node if child.tag is ET.Comment]
+        reference = ((node.text or "") + "".join(child.tail or "" for child in comments)).strip()
+        if not reference or reference.startswith(("#", "data:")):
+            continue
+        uri = urlsplit(reference)
+        if not uri.scheme or (uri.scheme == "file" and uri.netloc in ("", "localhost")):
+            texture = source.parent / unquote(uri.path)
+        else:
+            texture, problem = resolve_mesh_uri(reference, source.parent, packages)
+            if problem:
+                raise ConvertError(f"cannot bundle texture in {source}: {problem}")
+        name = _copy_asset(texture, meshes)
+        node.text = urlunsplit(("", "", quote(name), uri.query, uri.fragment))
+        for comment in comments:
+            comment.tail = None
+        changed = True
+
+    if changed:
+        _use_default_namespaces(root)
+        tree.write(destination, encoding="utf-8", xml_declaration=True)
+    else:
+        shutil.copyfile(source, destination)
+    return destination.name
+
+
 def bundle_meshes(
     root: ET.Element, urdf_dir: Path, packages: Mapping[str, str | Path], meshes: Path,
 ) -> None:
     meshes.mkdir()
+    package_dirs = {name: (urdf_dir / path).absolute() for name, path in packages.items()}
     for uri in root.iterfind(".//mesh/uri"):
         reference = (uri.text or "").strip()
         # sdformat translates URDF package:// to model:// while parsing.
         if reference.startswith("model://"):
             reference = "package://" + reference.removeprefix("model://")
-        source, problem = resolve_mesh_uri(reference, urdf_dir, packages)
+        source, problem = resolve_mesh_uri(reference, urdf_dir, package_dirs)
         if problem:
             raise ConvertError(problem)
-        rewrite = _bundle_libraries if source.suffix.lower() == ".obj" else None
         try:
-            name = _copy_asset(source, meshes, rewrite)
-        except OSError as exc:
+            if source.suffix.lower() == ".dae":
+                name = _bundle_dae(source, meshes, package_dirs)
+            else:
+                rewrite = _bundle_libraries if source.suffix.lower() == ".obj" else None
+                name = _copy_asset(source, meshes, rewrite)
+        except (OSError, ET.ParseError) as exc:
             raise ConvertError(f"cannot bundle mesh {reference!r}: {exc}") from exc
         uri.text = (Path(meshes.name) / name).as_posix()
