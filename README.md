@@ -84,11 +84,13 @@ bindings = [{ link = "deck", material = "enamel" }]
 
 With `--sensors`, each sensor is mounted in its URDF link frame and publishes on `<model>/<sensor>` when the world loads the corresponding sensor system. For a horizontal lidar scan with `N` samples, a span within one step (`2π/N`) of a full turn uses `min_angle + 2π - 2π/N` as its last angle. Partial scans keep both configured endpoints.
 
-## Known limitation in Isaac Sim
+## Known limitations in Isaac Sim
 
 In PhysX 6.2, a `UsdGeom.Cylinder` collider makes no contact with a `Cube` ground collider that has a half-thickness of 0.025–0.1 m and a width of at least 40 m. A wheel with this collider can spin without moving the robot forward. The root cause in PhysX is still unconfirmed.
 
 Use a `UsdGeom.Plane`, a zero-thickness `UsdGeom.Mesh` plane, or a `Cube` with a half-thickness of at least 0.25 m for the ground. If the scene requires a thin `Cube`, enable the runtime setting `/physics/collisionApproximateCylinders=true`.
+
+The converter exports a URDF `continuous` joint as a revolute joint without finite angular position limits. The joint can rotate through multiple turns, but PhysX wraps the reported angle within ±2π radians.
 
 ## Isaac USD output
 
