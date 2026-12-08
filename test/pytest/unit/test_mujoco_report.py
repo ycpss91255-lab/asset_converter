@@ -10,6 +10,9 @@ def rig(tmp_path):
     urdf = tmp_path / "rig.urdf"
     urdf.write_text("""<robot name="rig">
   <link name="mount">
+    <inertial><mass value="1"/>
+      <inertia ixx="0.1" iyy="0.1" izz="0.1" ixy="0" ixz="0" iyz="0"/>
+    </inertial>
     <collision><geometry><box size="1 1 1"/></geometry></collision>
   </link>
 </robot>""")
@@ -115,8 +118,15 @@ range_max_m = 50
 def test_mujoco_reports_unmapped_joint_velocity_limit(tmp_path):
     urdf = tmp_path / "arm.urdf"
     urdf.write_text("""<robot name="arm">
-  <link name="base"/>
+  <link name="base">
+    <inertial><mass value="2.5"/>
+      <inertia ixx="0.5" iyy="0.5" izz="0.5" ixy="0" ixz="0" iyz="0"/>
+    </inertial>
+  </link>
   <link name="arm">
+    <inertial><mass value="1.25"/>
+      <inertia ixx="0.1" iyy="0.1" izz="0.1" ixy="0" ixz="0" iyz="0"/>
+    </inertial>
     <collision><geometry><box size="0.1 0.2 0.3"/></geometry></collision>
   </link>
   <joint name="elbow" type="revolute">

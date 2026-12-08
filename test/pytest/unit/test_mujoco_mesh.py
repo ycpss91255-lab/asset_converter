@@ -36,7 +36,12 @@ def _robot(tmp_path, *package_paths):
         f'<visual><geometry><mesh filename="package://parts/{path}"/></geometry></visual>'
         for path in package_paths
     )
-    urdf.write_text(f'<robot name="robot"><link name="base">{visuals}</link></robot>')
+    urdf.write_text(f"""<robot name="robot"><link name="base">
+        <inertial><mass value="1"/>
+          <inertia ixx="0.01" iyy="0.01" izz="0.01" ixy="0" ixz="0" iyz="0"/>
+        </inertial>
+        {visuals}
+    </link></robot>""")
     return urdf
 
 
