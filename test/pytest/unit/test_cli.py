@@ -2,6 +2,7 @@ import math
 import re
 import subprocess
 import sys
+from textwrap import dedent
 
 import pytest
 from pxr import Usd, UsdPhysics
@@ -171,6 +172,35 @@ def test_python_dash_m_isaac_success(urdf, tmp_path):
     assert r.returncode == 0, r.stderr
     assert (out / "r.usda").is_file()
     assert str(out / "r.usda") in r.stdout
+
+
+def test_cli_imports_isaac_schema_provider_before_pxr(urdf, tmp_path, monkeypatch):
+    # The image can supply plugin manifests that hide an incorrect import order.
+    monkeypatch.delenv("PXR_PLUGINPATH_NAME", raising=False)
+    probe = tmp_path / "isaac_import_probe.py"
+    probe.write_text(dedent("""\
+        import sys
+        from asset_converter.cli import main
+
+        class ImportObserver:
+            def find_spec(self, fullname, path, target=None):
+                if fullname == "pxr":
+                    providers = {"urdf_usd_converter", "newton_usd_schemas"}
+                    assert providers.intersection(sys.modules), (
+                        "Isaac imported pxr before the Newton schema provider")
+
+        assert "pxr" not in sys.modules, "CLI imported pxr before dispatch"
+        sys.meta_path.insert(0, ImportObserver())
+        raise SystemExit(main())
+    """))
+    out = tmp_path / "out"
+    result = subprocess.run(
+        [sys.executable, "-m", probe.stem, "model", str(urdf),
+         "--target", "isaac", "-o", str(out)],
+        cwd=tmp_path, capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert (out / "r.usda").is_file()
 
 
 def test_isaac_dispatch_after_usd_stage_creation(urdf, tmp_path):

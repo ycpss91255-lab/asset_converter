@@ -12,12 +12,17 @@ prims in the output and raises ConvertError when some are missing.
 
 from __future__ import annotations
 
+import json
+import subprocess
+import sys
+import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Mapping
 
-from pxr import Tf, Usd, UsdGeom
+# The converter registers the Newton schemas before USD first uses its registry.
 from urdf_usd_converter import Converter
+from pxr import Tf, Usd, UsdGeom
 
 from asset_converter.contact_usd import apply_contact
 from asset_converter.convert import ConvertError
@@ -69,15 +74,43 @@ def _check_meshes(urdf_path: Path, usd_path: Path) -> None:
         )
 
 
-def convert_into(urdf, stage, packages, contact, drives, sensor_list) -> Path:
-    """Convert and post-process inside ``stage``; returns the usda path
-    relative to it."""
-    converter = Converter(ros_packages=_ros_packages(packages, urdf.parent))
+def _convert_asset(urdf, stage, ros_packages) -> Path:
+    converter = Converter(ros_packages=ros_packages)
     try:
         asset = converter.convert(str(urdf), str(stage))
     except (ValueError, Tf.ErrorException) as e:
         raise ConvertError(f"cannot convert {urdf}: {e}") from e
-    usd_path = Path(asset.path)
+    return Path(asset.path)
+
+
+def _convert_with_new_registry(urdf, stage, ros_packages) -> Path:
+    # A caller may already have opened a stage without the Newton schemas.
+    # Only the upstream converter needs a fresh process in that case.
+    # Keep its result separate from any diagnostics written by native USD code.
+    with tempfile.TemporaryDirectory(dir=stage.parent) as tmp:
+        reply = Path(tmp) / "result"
+        result = subprocess.run(
+            [sys.executable, "-m", "asset_converter.isaac", str(urdf), str(stage), str(reply)],
+            input=json.dumps(ros_packages), text=True,
+        )
+        if not reply.is_file():
+            raise ConvertError(
+                f"cannot convert {urdf}: worker exited {result.returncode} without a result"
+            )
+        message = reply.read_text(encoding="utf-8")
+        if result.returncode:
+            raise ConvertError(message)
+        return Path(message)
+
+
+def convert_into(urdf, stage, packages, contact, drives, sensor_list) -> Path:
+    """Convert and post-process inside ``stage``; returns the usda path
+    relative to it."""
+    ros_packages = _ros_packages(packages, urdf.parent)
+    if Usd.SchemaRegistry().FindAppliedAPIPrimDefinition("NewtonSceneAPI") is None:
+        usd_path = _convert_with_new_registry(urdf, stage, ros_packages)
+    else:
+        usd_path = _convert_asset(urdf, stage, ros_packages)
     if not usd_path.is_absolute():
         usd_path = stage / usd_path
     _check_meshes(urdf, usd_path)
@@ -87,3 +120,13 @@ def convert_into(urdf, stage, packages, contact, drives, sensor_list) -> Path:
     if sensor_list is not None:
         apply_sensors(usd_path, sensor_list)
     return usd_path.relative_to(stage)
+
+
+if __name__ == "__main__":
+    urdf, stage, reply = sys.argv[1:]
+    try:
+        usd_path = _convert_asset(urdf, stage, json.load(sys.stdin))
+    except (ValueError, OSError) as e:
+        Path(reply).write_text(str(e), encoding="utf-8")
+        sys.exit(1)
+    Path(reply).write_text(str(usd_path), encoding="utf-8")
