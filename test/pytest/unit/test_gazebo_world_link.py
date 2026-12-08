@@ -46,6 +46,21 @@ def test_sdf_base_attachment(gazebo_model, tmp_path, root_link, elbow_parent):
         assert world_joints == []
 
 
+def test_undeclared_world_parent_rejected_before_gz(gazebo_model, tmp_path, monkeypatch):
+    tree = ET.parse(gazebo_model)
+    joint = ET.SubElement(tree.getroot(), "joint", name="base_joint", type="fixed")
+    ET.SubElement(joint, "parent", link="world")
+    ET.SubElement(joint, "child", link="base")
+    tree.write(gazebo_model)
+
+    def unexpected_gz(option, path):
+        pytest.fail(f"gz sdf {option} called for undeclared world link")
+
+    monkeypatch.setattr(gazebo, "_gz_sdf", unexpected_gz)
+    with pytest.raises(ConvertError, match="unknown parent link 'world'"):
+        convert_model("gazebo", gazebo_model, tmp_path / "out")
+
+
 @pytest.mark.parametrize(("links", "massive_links", "invalid_link"), [
     pytest.param(("base_footprint", "empty_child"), (), "base_footprint", id="empty-root-and-child"),
     pytest.param(("base", "spacer", "mount"), ("base", "mount"), "spacer", id="non-root"),
