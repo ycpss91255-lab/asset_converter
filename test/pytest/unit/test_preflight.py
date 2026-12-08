@@ -124,3 +124,35 @@ def test_relative_package_path_is_relative_to_urdf_dir(tmp_path):
     src.mkdir()
     urdf = _urdf(src, "package://p/m.stl")
     check_urdf(urdf, packages={"p": "../pkgs/p"})
+
+
+def test_unexpanded_xacro_expression_in_names_is_reported(tmp_path):
+    urdf = tmp_path / "x.urdf"
+    urdf.write_text(
+        '<robot name="r"><link name="${namespace}base_footprint"/>'
+        '<link name="b"/>'
+        '<joint name="${namespace}base_joint" type="fixed">'
+        '<parent link="${namespace}base_footprint"/><child link="b"/>'
+        "</joint></robot>"
+    )
+    problems = _problems(urdf)
+    assert any("<link>" in p and "name" in p and "${namespace}base_footprint" in p
+               for p in problems)
+    assert any("<joint>" in p and "name" in p and "${namespace}base_joint" in p
+               for p in problems)
+    assert any("<parent>" in p and "link" in p for p in problems)
+
+
+def test_unexpanded_xacro_substitution_arg_is_reported(tmp_path):
+    urdf = tmp_path / "x.urdf"
+    urdf.write_text(
+        '<robot name="r"><link name="b"><visual><geometry>'
+        '<mesh filename="$(find pkg)/m.stl"/></geometry></visual></link></robot>'
+    )
+    assert any("$(find pkg)" in p and "filename" in p for p in _problems(urdf))
+
+
+def test_plain_dollar_without_expression_is_not_flagged(tmp_path):
+    urdf = tmp_path / "x.urdf"
+    urdf.write_text('<robot name="r"><link name="a$b"/></robot>')
+    check_urdf(urdf)
