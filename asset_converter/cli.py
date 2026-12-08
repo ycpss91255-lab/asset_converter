@@ -48,6 +48,8 @@ def _build_parser() -> argparse.ArgumentParser:
     m.add_argument("--actuation", help="config/actuation.toml")
     m.add_argument("--sensors", help="config/sensors.toml")
     m.add_argument("--contact", help="config/contact.toml")
+    m.add_argument("--strict", action="store_true",
+                   help="fail before publishing output if any conversion loss is reported")
     return parser
 
 
@@ -71,7 +73,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.target, args.urdf, args.output,
                 packages=dict(args.package),
                 contact=args.contact, actuation=args.actuation,
-                sensors=args.sensors,
+                sensors=args.sensors, strict=args.strict,
             )
     except (ValueError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)

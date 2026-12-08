@@ -27,6 +27,7 @@ from pxr import Tf, Usd, UsdGeom
 from asset_converter.contact_usd import apply_contact
 from asset_converter.convert import ConvertError
 from asset_converter.drive import apply_drives
+from asset_converter.loss_report import LossReport
 from asset_converter.sensors.apply import apply_sensors
 from asset_converter.world_link import apply_world_link_rule
 
@@ -103,7 +104,7 @@ def _convert_with_new_registry(urdf, stage, ros_packages) -> Path:
         return Path(message)
 
 
-def convert_into(urdf, stage, packages, contact, drives, sensor_list) -> Path:
+def convert_into(urdf, stage, packages, contact, drives, sensor_list, report: LossReport) -> Path:
     """Convert and post-process inside ``stage``; returns the usda path
     relative to it."""
     ros_packages = _ros_packages(packages, urdf.parent)
