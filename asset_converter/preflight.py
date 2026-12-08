@@ -3,7 +3,7 @@
 Collects *all* problems before conversion instead of failing on the first:
 
 * mesh file missing
-* unsupported mesh extension (supported: stl, obj, dae; case-insensitive)
+* unsupported mesh extension for the target (case-insensitive)
 * unsupported URI scheme (supported: ``package://``, ``file://``, relative
   and absolute paths)
 * ``package://`` name not present in the package map
@@ -19,10 +19,14 @@ from __future__ import annotations
 import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import Mapping
+from typing import Literal, Mapping
 from urllib.parse import unquote, urlparse
 
 SUPPORTED_MESH_EXTENSIONS = (".stl", ".obj", ".dae")
+_MESH_EXTENSIONS_BY_TARGET = {
+    "isaac": SUPPORTED_MESH_EXTENSIONS,
+    "mujoco": (".stl", ".obj", ".msh"),
+}
 _XACRO_EXPR = re.compile(r"\$\{[^}]*\}|\$\([^)]*\)")
 
 
@@ -37,7 +41,7 @@ class PreflightError(ValueError):
         )
 
 
-def _resolve(
+def resolve_mesh_uri(
     uri: str, base: Path, packages: Mapping[str, str | Path]
 ) -> tuple[Path | None, str | None]:
     """Return (path, None) or (None, problem)."""
@@ -69,7 +73,10 @@ def _mtllibs(obj: Path) -> list[str]:
 
 
 def check_urdf(
-    urdf_path: str | Path, packages: Mapping[str, str | Path] | None = None
+    urdf_path: str | Path,
+    packages: Mapping[str, str | Path] | None = None,
+    *,
+    target: Literal["isaac", "mujoco"] = "isaac",
 ) -> None:
     """Raise PreflightError listing every mesh problem in the URDF."""
     urdf_path = Path(urdf_path)
@@ -79,6 +86,7 @@ def check_urdf(
         raise PreflightError([f"cannot parse URDF {urdf_path}: {e}"]) from e
 
     packages = packages or {}
+    supported_extensions = _MESH_EXTENSIONS_BY_TARGET[target]
     problems: list[str] = []
     for el in root.iter():
         for attr, value in el.attrib.items():
@@ -92,12 +100,12 @@ def check_urdf(
         if not uri:
             problems.append("mesh element without filename")
             continue
-        path, problem = _resolve(uri, urdf_path.parent, packages)
+        path, problem = resolve_mesh_uri(uri, urdf_path.parent, packages)
         if problem:
             problems.append(problem)
             continue
         ext = path.suffix.lower()
-        if ext not in SUPPORTED_MESH_EXTENSIONS:
+        if ext not in supported_extensions:
             problems.append(f"unsupported mesh extension '{ext.lstrip('.')}': {uri}")
         if not path.is_file():
             problems.append(f"mesh file not found: {uri} ({path})")

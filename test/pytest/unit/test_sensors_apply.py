@@ -96,6 +96,25 @@ def test_units_rad_to_deg_for_lidar(usd):
     assert scan.GetAttribute("omni:sensor:Core:nearRangeM").Get() == pytest.approx(0.1)
 
 
+@pytest.mark.parametrize("sensor_type,spec,update_rate_hz", [
+    pytest.param("2d_lidar", _L2_SPEC, 5, id="2d-rotary-5Hz"),
+    pytest.param("2d_lidar", dict(_L2_SPEC, samples=271, min_angle_rad=math.radians(-135),
+                                  max_angle_rad=math.radians(135)), 15, id="2d-solid-state-15Hz"),
+    pytest.param("3d_lidar", _L3_SPEC, 10, id="3d-10Hz"),
+    pytest.param("3d_lidar", _L3_SPEC, 20, id="3d-20Hz"),
+])
+def test_lidar_tick_rate_matches_scan_rate(usd, sensor_type, spec, update_rate_hz):
+    sensor = Sensor("scan", sensor_type, "base_link", update_rate_hz, spec=spec)
+    path, = apply_sensors(usd, [sensor])
+    stage = Usd.Stage.Open(str(usd))
+    prim = stage.GetPrimAtPath(path)
+    scan_rate = prim.GetAttribute("omni:sensor:Core:scanRateBaseHz").Get()
+    tick_rate = prim.GetAttribute("omni:sensor:tickRate")
+    assert scan_rate == update_rate_hz
+    assert tick_rate.GetTypeName() == Sdf.ValueTypeNames.Float
+    assert tick_rate.Get() == float(scan_rate)
+
+
 def test_camera_values_come_from_the_spec(usd):
     paths = apply_sensors(usd, _all_sensors())
     stage = Usd.Stage.Open(str(usd))
@@ -148,11 +167,26 @@ def test_failure_in_a_later_sensor_leaves_files_untouched(usd):
     assert _bytes(usd) == before
 
 
-def test_partial_sweep_lidar_is_reported_with_the_sensor_name(usd):
-    spec = dict(_L2_SPEC, min_angle_rad=-math.radians(135),
+def test_partial_sweep_2d_lidar_is_saved_in_the_link_frame(usd):
+    spec = dict(_L2_SPEC, samples=5, min_angle_rad=math.radians(-30),
+                max_angle_rad=math.radians(90))
+    path, = apply_sensors(usd, [Sensor("scan", "2d_lidar", "base_link", 20, spec=spec)])
+    stage = Usd.Stage.Open(str(usd))
+    scan = stage.GetPrimAtPath(path)
+    assert scan.GetParent() == _link(stage, "base_link")
+    core = "omni:sensor:Core:"
+    assert scan.GetAttribute(core + "scanType").Get() == "SOLID_STATE"
+    assert scan.GetAttribute(core + "scanRateBaseHz").Get() == 20
+    assert scan.GetAttribute(core + "patternFiringRateHz").Get() == 20
+    angles = scan.GetAttribute(core + "emitterState:s001:azimuthDeg").Get()
+    assert list(angles) == pytest.approx([30, 0, -30, -60, -90])
+
+
+def test_partial_sweep_3d_lidar_is_reported_with_the_sensor_name(usd):
+    spec = dict(_L3_SPEC, min_angle_rad=-math.radians(135),
                 max_angle_rad=math.radians(135))
     with pytest.raises(SensorsError, match=r"sensor 'scan'.*360.*270"):
-        apply_sensors(usd, [Sensor("scan", "2d_lidar", "base_link", 10, spec=spec)])
+        apply_sensors(usd, [Sensor("scan", "3d_lidar", "base_link", 10, spec=spec)])
 
 
 @pytest.mark.parametrize("typ,extra", [

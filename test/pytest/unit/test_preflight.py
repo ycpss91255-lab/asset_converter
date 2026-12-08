@@ -60,6 +60,17 @@ def test_unsupported_extension(tmp_path):
     assert len(probs) == 1 and "fbx" in probs[0]
 
 
+def test_mujoco_mesh_extensions_are_target_specific(tmp_path):
+    for name in ("visual.dae", "collision.msh"):
+        (tmp_path / name).touch()
+    urdf = _urdf(tmp_path, "visual.dae", "collision.msh")
+
+    default = _problems(urdf)
+    assert len(default) == 1 and "collision.msh" in default[0]
+    mujoco = _problems(urdf, target="mujoco")
+    assert len(mujoco) == 1 and "visual.dae" in mujoco[0]
+
+
 def test_unsupported_scheme(tmp_path):
     probs = _problems(_urdf(tmp_path, "http://example.com/a.stl"))
     assert len(probs) == 1 and "http" in probs[0]
