@@ -1,0 +1,17 @@
+<sdf version="1.10">
+  <world name="drive_test">
+    <gravity>0 0 0</gravity>
+    <physics name="drive_physics" type="ignored">
+      <max_step_size>0.01</max_step_size>
+      <real_time_factor>1</real_time_factor>
+    </physics>
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <include>
+      <uri>model://rotor</uri>
+      <plugin filename="gz-sim-joint-state-publisher-system"
+              name="gz::sim::systems::JointStatePublisher">
+        <joint_name>rotor-shaft</joint_name>
+      </plugin>
+    </include>
+  </world>
+</sdf>
