@@ -9,3 +9,5 @@ PyYAML>=6,<7
 tinyobjloader==2.0.0rc13
 # Official URDF importer and MJCF writer for --target mujoco.
 mujoco==3.3.7
+# Official ROS xacro processor for model inputs.
+xacro==2.1.1
