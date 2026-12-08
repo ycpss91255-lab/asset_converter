@@ -26,7 +26,8 @@ just docker run -- python -m asset_converter model <robot.urdf> --target isaac -
     [--contact config/contact.toml]
 ```
 
-- `--target` 指定後端，為必填參數。`isaac` 寫出 USD。`gazebo` 驗證輸入並在 `PATH` 中尋找 `gz`。在 #148 加入 SDF 輸出前，Gazebo 會回傳結束碼 1 並保留既有輸出。
+- `--target` 指定後端，為必填參數。`isaac` 寫出 USD。`gazebo` 以 `gz sdf -p` 轉換 URDF，通過 `gz sdf -k` 驗證後，在 `OUT/<模型名稱>/` 寫入 `model.sdf`、`model.config` 並建立 `meshes/` 目錄。Mesh URI 沿用解析器輸出的值。
+- Gazebo 需要在 `PATH` 中找到 `gz`。模型沿用解析器輸出的 SDF 版本（Harmonic 為 1.11，Ionic 為 1.12）。Ionic 另需安裝 `sdformat15-cli`。每個 URDF link 都需要 `<inertial>` 元素。
 - `just docker run -- python -m asset_converter model robot.urdf --target mujoco -o OUT` 會產生 `OUT/robot.xml`，並複製模型引用的網格檔。
 - `--package NAME=PATH` 對應 `package://NAME` 的根目錄，可重複。
 - TOML 檔皆為選填，不會自動搜尋。

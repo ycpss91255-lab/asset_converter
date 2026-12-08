@@ -11,9 +11,11 @@ Units: the IR is SI (rad); the lidar writers take degrees, so angles are
 converted here (rounded to 1e-9 deg so that e.g. +-pi gives exactly +-180).
 The camera and IMU writers take SI as is. ``update_rate_hz`` is the lidar
 scan rate; the camera, depth camera and IMU writers have no rate to write
-and ignore it, as does ``depth_min_m`` / ``depth_max_m`` (see
-depth_camera.py). Sensor poses are the writers' defaults (the link frame; the
-camera looks along link +X, SDF convention).
+and ignore it. Isaac reports ``depth_min_m`` and ``depth_max_m`` as
+conversion-loss because the disparity cutoffs left ideal depth unaffected
+in Isaac Sim 6.2 (#163). The camera writer uses the clip fields for render
+clipping. Sensor poses are the writers' defaults (the link frame; the camera
+looks along link +X, SDF convention).
 
 Links are matched by URDF name via ``displayName`` (the converter sanitizes
 prim names), among Xform prims; when several match, the one with

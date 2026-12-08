@@ -1,3 +1,4 @@
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -19,18 +20,6 @@ def _model(*args):
     )
 
 
-@pytest.fixture
-def gazebo_model(tmp_path, monkeypatch):
-    gz = tmp_path / "gz"
-    sdf = '<sdf version="1.9"><model name="r"><link name="base"/></model></sdf>'
-    gz.write_text(f"#!/bin/sh\nprintf '%s\\n' '{sdf}'\n")
-    gz.chmod(0o755)
-    monkeypatch.setenv("PATH", str(tmp_path))
-    urdf = tmp_path / "r.urdf"
-    urdf.write_text('<robot name="r"><link name="base"/></robot>')
-    return urdf
-
-
 def test_model_help_advertises_gazebo_without_isaac_dependencies():
     result = _model("--help")
     assert result.returncode == 0, result.stderr
@@ -38,34 +27,26 @@ def test_model_help_advertises_gazebo_without_isaac_dependencies():
     assert "not implemented" not in " ".join(result.stdout.lower().split())
 
 
+@pytest.mark.skipif(shutil.which("gz") is None, reason="gz is missing from PATH")
 def test_gazebo_dispatch_without_isaac_dependencies(gazebo_model, tmp_path):
-    dest = tmp_path / "models"
-    out = dest / "r"
-    out.mkdir(parents=True)
+    out = tmp_path / "models"
+    out.mkdir()
     previous = out / "previous.txt"
     previous.write_text("previous conversion")
 
     result = _model(gazebo_model, "--target", "gazebo", "-o", out)
 
-    # The backend may report a conversion failure until #148 adds SDF output.
-    if result.returncode == 0:
-        product = Path(result.stdout.strip())
-        assert product.resolve().is_relative_to(out)
-        assert product.is_file() and product != previous
-    else:
-        assert result.returncode == 1, result.stderr
-        assert "not implemented" in result.stderr.lower()
-        assert len(result.stderr.splitlines()) == 1
-        assert not result.stdout
-        assert list(out.iterdir()) == [previous]
+    assert result.returncode == 0, result.stderr
+    product = Path(result.stdout.strip())
+    assert product == out / "arm" / "model.sdf"
+    assert product.is_file()
     assert previous.read_text() == "previous conversion"
-    assert list(dest.iterdir()) == [out]
 
 
 def test_gazebo_preflight_uses_package_map(gazebo_model, tmp_path):
     uri = "package://parts/missing.stl"
     gazebo_model.write_text(
-        '<robot name="r"><link name="base"><visual><geometry>'
+        '<robot name="${robot_name}"><link name="base"><visual><geometry>'
         f'<mesh filename="{uri}"/></geometry></visual></link></robot>'
     )
     out = tmp_path / "out"
@@ -73,6 +54,7 @@ def test_gazebo_preflight_uses_package_map(gazebo_model, tmp_path):
                     "--package", f"parts={tmp_path}")
     assert result.returncode == 1, result.stderr
     assert f"mesh file not found: {uri}" in result.stderr
+    assert "unexpanded xacro" in result.stderr
     assert not out.exists()
 
 
