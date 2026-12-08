@@ -26,7 +26,8 @@ just docker run -- python -m asset_converter model <robot.urdf> --target isaac -
     [--contact config/contact.toml]
 ```
 
-- `--target` is required. `isaac` writes USD. `gazebo` validates the inputs and checks for `gz` on `PATH`. Until SDF output is available (#148), it exits with code 1 and preserves existing output.
+- `--target` is required. `isaac` writes USD. `gazebo` uses `gz sdf -p` to convert a URDF and `gz sdf -k` to validate the model before publishing `OUT/<model-name>/model.sdf`, `model.config`, and a `meshes/` directory. Mesh URIs are kept as emitted by the parser.
+- Gazebo requires `gz` on `PATH`. The model uses the parser's SDF version (1.11 on Harmonic, 1.12 on Ionic). Ionic also requires `sdformat15-cli`. Each URDF link needs an `<inertial>` element.
 - `just docker run -- python -m asset_converter model robot.urdf --target mujoco -o OUT` writes `OUT/robot.xml` and any referenced meshes.
 - `--package NAME=PATH` maps a `package://NAME` root and can be repeated.
 - The TOML files are optional and are never searched for automatically.

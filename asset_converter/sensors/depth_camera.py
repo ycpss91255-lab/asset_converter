@@ -17,10 +17,11 @@ unchanged) plus one ``RenderProduct`` (asset_converter#46, #22 measurements):
 The RenderProduct and its RenderVars are authored next to the camera, as
 ``<camera>_RenderProduct`` with the vars as its children.
 
-``depth_min_m`` / ``depth_max_m`` (sim_asset#100/#103) are deliberately not
-written: neither #22 nor the #46 table gives a verified USD attribute for
-them, and the camera's ``clippingRange`` is the only range Isaac was measured
-to honour.
+Isaac reports ``depth_min_m`` and ``depth_max_m`` as conversion-loss.
+In the Isaac Sim 6.2 experiment (#163), setting the disparity post-processing
+cutoffs ``depthSensor:minDistance`` and ``depthSensor:maxDistance`` to 0.6 and
+6.0 m left ideal depth readings at both 0.3 and 10 m unaffected.
+The camera's ``clippingRange`` controls render clipping.
 """
 
 from __future__ import annotations

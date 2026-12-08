@@ -118,8 +118,10 @@ def load_actuation(
                 elif joints[name][1]:
                     errors.append(f"{where}.joint: {name!r} is a mimic joint")
 
-        if "extras" in entry and not isinstance(entry["extras"], dict):
+        extras = entry.get("extras", {})
+        if not isinstance(extras, dict):
             errors.append(f"{where}.extras: must be a table")
+            extras = {}
 
         mode = entry.get("mode")
         if "mode" not in entry:
@@ -146,7 +148,7 @@ def load_actuation(
         if len(errors) > start or len(gains) != len(_REQUIRED[mode]):
             continue
         try:
-            drive = Drive(mode, **gains)
+            drive = Drive(mode, extras=extras, **gains)
         except IRError as e:
             errors.append(f"{where}.{e.field}: {e.message}")
         else:

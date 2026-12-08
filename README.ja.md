@@ -26,7 +26,8 @@ just docker run -- python -m asset_converter model <robot.urdf> --target isaac -
     [--contact config/contact.toml]
 ```
 
-- 必須の `--target` でバックエンドを指定します。`isaac` は USD を出力します。`gazebo` は入力を検証し、`PATH` 上の `gz` を探します。#148 で SDF 出力が追加されるまでは終了コード 1 を返し、既存の出力を保持します。
+- 必須の `--target` でバックエンドを指定します。`isaac` は USD を出力します。`gazebo` は `gz sdf -p` で URDF を変換し、`gz sdf -k` で検証してから `OUT/<モデル名>/` に `model.sdf`、`model.config` と `meshes/` ディレクトリを作成します。メッシュの URI にはパーサーの出力を使用します。
+- Gazebo では `PATH` 上に `gz` が必要です。モデルはパーサーが出力した SDF バージョン（Harmonic は 1.11、Ionic は 1.12）を使用します。Ionic では `sdformat15-cli` もインストールしてください。各 URDF リンクには `<inertial>` 要素が必要です。
 - `just docker run -- python -m asset_converter model robot.urdf --target mujoco -o OUT` は `OUT/robot.xml` を生成し、モデルが参照するメッシュをコピーします。
 - `--package NAME=PATH` は `package://NAME` のルートに対応し、繰り返し指定できます。
 - TOML ファイルはすべて任意で、自動検索はしません。
