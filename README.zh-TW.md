@@ -26,7 +26,7 @@ just docker run -- python -m asset_converter model <robot.urdf> --target isaac -
     [--contact config/contact.toml]
 ```
 
-- `--target` 必填。`isaac` 執行轉換；`gazebo` 尚未實作（exit 2，不產生輸出）。
+- `--target` 指定後端，為必填參數。`isaac` 寫出 USD。`gazebo` 驗證輸入並在 `PATH` 中尋找 `gz`。在 #148 加入 SDF 輸出前，Gazebo 會回傳結束碼 1 並保留既有輸出。
 - `just docker run -- python -m asset_converter model robot.urdf --target mujoco -o OUT` 會產生 `OUT/robot.xml`，並複製模型引用的網格檔。
 - `--package NAME=PATH` 對應 `package://NAME` 的根目錄，可重複。
 - TOML 檔皆為選填，不會自動搜尋。
