@@ -8,6 +8,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from asset_converter.convert import ConvertError
+from asset_converter.gazebo_mesh import bundle_meshes
 from asset_converter.loss_report import LossReport
 
 
@@ -61,6 +62,7 @@ def convert_into(urdf, stage, packages, contact, drives, sensor_list, report: Lo
         raise ConvertError(f"invalid Gazebo model directory name: {name!r}")
     directory = stage / name
     directory.mkdir()
+    bundle_meshes(root, urdf.parent, packages or {}, directory / "meshes")
     product = directory / "model.sdf"
     ET.ElementTree(root).write(product, encoding="utf-8", xml_declaration=True)
     if b"Valid." not in _gz_sdf("-k", product).splitlines():
@@ -72,5 +74,4 @@ def convert_into(urdf, stage, packages, contact, drives, sensor_list, report: Lo
     ET.SubElement(config, "sdf", version=root.attrib["version"]).text = product.name
     ET.indent(config)
     ET.ElementTree(config).write(directory / "model.config", encoding="utf-8", xml_declaration=True)
-    (directory / "meshes").mkdir()
     return product.relative_to(stage)
