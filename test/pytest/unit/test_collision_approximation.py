@@ -7,7 +7,6 @@ import mujoco
 import pytest
 from pxr import Sdf, Usd, UsdGeom, UsdPhysics
 
-from asset_converter.backends.mujoco import convert_urdf as convert_mjcf
 from asset_converter.convert import ConvertError, convert_model, convert_urdf
 
 
@@ -16,6 +15,16 @@ INERTIAL = """<inertial><mass value="1"/>
   <inertia ixx="0.01" iyy="0.01" izz="0.01" ixy="0" ixz="0" iyz="0"/>
 </inertial>"""
 MESH = '<mesh filename="cavity.obj"/>'
+
+# With --runxfail these controls expose the negative tests' DID NOT RAISE.
+# A bad output assertion or a backend error must still fail the normal suite.
+GUARD_STATES = [
+    pytest.param(False, id="guard_enabled"),
+    pytest.param(True, id="guard_removed", marks=pytest.mark.xfail(
+        strict=True, raises=pytest.fail.Exception,
+        reason="the published collision passes through the disabled rejection guard",
+    )),
+]
 
 
 def _collision(name, shape=MESH, xyz="0 0 0"):
@@ -91,7 +100,8 @@ def test_usd_mesh_tokens_respect_default_link_and_collision_precedence(tmp_path)
 
 
 @pytest.mark.parametrize("anchored", [False, True], ids=["floating-base", "moving-child"])
-def test_usd_dynamic_mesh_rejects_none(tmp_path, anchored):
+@pytest.mark.parametrize("guard_removed", GUARD_STATES)
+def test_usd_dynamic_mesh_rejects_none(tmp_path, anchored, monkeypatch, guard_removed):
     if anchored:
         # A world anchor fixes the base only. The child still moves on its joint.
         moving = (f'<link name="arm">{INERTIAL}{_collision("cavity")}</link>'
@@ -103,9 +113,24 @@ def test_usd_dynamic_mesh_rejects_none(tmp_path, anchored):
         urdf = _urdf(tmp_path, _collision("cavity"))
         link = "tray"
     config = _contact(tmp_path, f'[collision.link.{link}]\napproximation = "none"\n')
-    with pytest.raises(ConvertError) as exc:
-        convert_urdf(urdf, tmp_path / "out", contact=config)
-    assert "none" in str(exc.value) and link in str(exc.value)
+    if guard_removed:
+        from asset_converter import collision_usd
+
+        # Hide the owner only from the approximation check. The USD body stays dynamic.
+        monkeypatch.setattr(collision_usd, "_owner_link", lambda prim: None)
+    with pytest.raises(ConvertError, match=rf"{link}/cavity: approximation 'none'"):
+        output = convert_urdf(urdf, tmp_path / "out", contact=config)
+        stage = Usd.Stage.Open(str(output))
+        mesh, = [p for p in stage.Traverse() if p.IsA(UsdGeom.Mesh)
+                 and p.HasAPI(UsdPhysics.CollisionAPI)]
+        assert _usd_token(mesh, output) == "none"
+        owner = mesh.GetParent()
+        while owner and not owner.HasAPI(UsdPhysics.RigidBodyAPI):
+            owner = owner.GetParent()
+        assert owner and (owner.GetDisplayName() or owner.GetName()) == link
+        body = UsdPhysics.RigidBodyAPI(owner)
+        assert body.GetRigidBodyEnabledAttr().Get()
+        assert not body.GetKinematicEnabledAttr().Get()
     assert not (tmp_path / "out").exists()
 
 
@@ -185,20 +210,45 @@ def _loss_reason(stderr, target, value):
 
 
 @pytest.mark.parametrize("value", ["convex_decomposition", "none"])
-def test_mujoco_single_mesh_rejects_non_hull_and_reports_loss(tmp_path, value, capsys):
+@pytest.mark.parametrize("guard_removed", GUARD_STATES)
+def test_mujoco_single_mesh_rejects_non_hull_and_reports_loss(
+    tmp_path, value, capsys, monkeypatch, guard_removed,
+):
+    from asset_converter.backends import mujoco as backend
+
     # A primitive on a different link does not decompose the tray mesh.
     other = (f'<link name="foot">{INERTIAL}'
              + _collision("pad", '<box size="0.1 0.1 0.1"/>')
              + '</link><joint name="mount" type="fixed"><parent link="tray"/>'
                '<child link="foot"/></joint>')
     urdf = _urdf(tmp_path, _collision("cavity"), anchored=True, other=other)
-    with pytest.raises(ConvertError):
-        convert_mjcf(urdf, tmp_path / "out", contact=_link_setting(tmp_path, value))
+    rejection = f"MuJoCo requires pre-decomposed convex collisions for tray/cavity={value}"
+    if guard_removed:
+        report_losses = backend.report_collision_losses
+
+        def report_without_rejection(*args, **kwargs):
+            try:
+                report_losses(*args, **kwargs)
+            except ConvertError as exc:
+                if str(exc) != rejection:
+                    raise
+
+        monkeypatch.setattr(backend, "report_collision_losses", report_without_rejection)
+    with pytest.raises(ConvertError, match=re.escape(rejection)):
+        output = backend.convert_urdf(urdf, tmp_path / "out", contact=_link_setting(tmp_path, value))
+        model = mujoco.MjModel.from_xml_path(str(output))
+        # The requested tray collision was published as a single colliding mesh.
+        tray = model.body("tray").id
+        mesh, = [g for g in range(model.ngeom) if model.geom_bodyid[g] == tray]
+        assert model.geom_type[mesh] == mujoco.mjtGeom.mjGEOM_MESH
+        assert model.geom_contype[mesh] or model.geom_conaffinity[mesh]
     _loss_reason(capsys.readouterr().err, "mujoco", value)
     assert not (tmp_path / "out" / "channel.xml").exists()
 
 
 def test_mujoco_predecomposed_convex_mesh_collisions_pass(tmp_path):
+    from asset_converter.backends.mujoco import convert_urdf as convert_mjcf
+
     shutil.copyfile(FIXTURES / "simready" / "base_visual.obj", tmp_path / "cube.obj")
     cube = '<mesh filename="cube.obj"/>'
     urdf = _urdf(tmp_path, _collision("left", cube) + _collision("right", cube, "0.2 0 0"),
@@ -214,6 +264,8 @@ def test_mujoco_predecomposed_convex_mesh_collisions_pass(tmp_path):
     ("three-boxes", "convex_decomposition", 0.07),
 ])
 def test_mujoco_ball_resting_height_in_cavity(tmp_path, representation, value, rest_z):
+    from asset_converter.backends.mujoco import convert_urdf as convert_mjcf
+
     if representation == "single-mesh":
         collisions = _collision("cavity")
     else:
