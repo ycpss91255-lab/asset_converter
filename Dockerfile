@@ -362,6 +362,7 @@ COPY asset_converter/ /pytest_pkg/asset_converter/
 # seed/ is reference code, host-importable (no Isaac); covered by pytest.
 COPY seed/ /pytest_seed/
 COPY test/pytest/ /pytest_test/
+COPY README*.md /pytest_test/
 
 ARG USER
 USER "${USER}"
