@@ -102,7 +102,7 @@ def convert_model(
     urdf = Path(urdf_path).resolve()
     out = Path(out_dir).resolve()
     try:
-        check_urdf(urdf, packages)
+        check_urdf(urdf, packages, target=target)
     except PreflightError as exc:
         # Gazebo reports missing assets as ConvertError at both preflight and
         # bundling time. Isaac callers rely on PreflightError.problems.

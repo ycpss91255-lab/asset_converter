@@ -17,3 +17,5 @@ env.local.toml
 setup.toml.bak
 .setup.conf.local.bak
 setup.local.toml
+__pycache__/
+*.py[cod]

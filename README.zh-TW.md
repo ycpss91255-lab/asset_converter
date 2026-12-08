@@ -33,6 +33,10 @@ just docker run -- python -m asset_converter model <robot.urdf> --target isaac -
 - TOML 檔皆為選填，不會自動搜尋。
 - Exit code：`0` 成功；`1` 轉換或驗證失敗（訊息指出檔案或欄位，不印 traceback，不留輸出）；`2` 用法錯誤。
 
+## Gazebo 感測器
+
+使用 `--sensors` 時，每個感測器都掛在指定的 URDF link 座標系上。world 載入對應的感測器系統後，資料會發布到 `<模型名稱>/<感測器名稱>`。若光達水平掃描有 `N` 個取樣點，角度跨度與整圈的差小於一步（`2π/N`），最後一點的角度為 `min_angle + 2π - 2π/N`。部分掃描保留設定的兩個端點。
+
 ## Isaac Sim 的已知限制
 
 在 PhysX 6.2 中，若 `Cube` 地面的半厚度為 0.025–0.1 m，且寬度至少為 40 m，`UsdGeom.Cylinder` 碰撞體就不會與地面產生接觸。使用這種碰撞體的車輪可能空轉，機器人無法前進。PhysX 內部的根本原因尚未確認。
