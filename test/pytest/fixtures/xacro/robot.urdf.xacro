@@ -1,0 +1,9 @@
+<robot name="rig" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:arg name="position" default="front"/>
+  <xacro:arg name="device" default="camera"/>
+  <xacro:include filename="$(find rig_description)/base.xacro"/>
+  <xacro:include filename="package://sensor_description/mount.xacro"/>
+  <xacro:sensor_mount parent="base" name="$(arg position)_$(arg device)">
+    <origin xyz="0 0 0.2"/>
+  </xacro:sensor_mount>
+</robot>
