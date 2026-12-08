@@ -55,10 +55,10 @@ def test_all_modes_parse_to_ir_drives(tmp_path):
         """,
     )
     assert load_actuation(p) == {
-        "v": Drive("velocity", kv_Nms_rad=0.5),
+        "v": Drive("velocity", kv_Nms_rad=0.5, extras={"velocity_tau_s": 0.1}),
         "p": Drive("position", kp_Nm_rad=10.0, kd_Nms_rad=0.0),
         "e": Drive("effort"),
-        "x": Drive("passive"),
+        "x": Drive("passive", extras={"armature_kgm2": 0.01}),
     }
 
 
