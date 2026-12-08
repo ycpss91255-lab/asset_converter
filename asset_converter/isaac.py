@@ -104,6 +104,19 @@ def _convert_with_new_registry(urdf, stage, ros_packages) -> Path:
         return Path(message)
 
 
+def _register_depth_losses(report: LossReport, sensors) -> None:
+    for sensor in sensors:
+        if sensor.type != "depth_camera":
+            continue
+        for field in ("depth_min_m", "depth_max_m"):
+            report.register(
+                kind="sensor", name=sensor.name, field=field, value=sensor.spec[field],
+                status="unsupported",
+                reason=("depthSensor:min/maxDistance is disparity post-processing and has "
+                        "no effect on ideal depth; clippingRange is render clipping"),
+            )
+
+
 def convert_into(urdf, stage, packages, contact, drives, sensor_list, report: LossReport) -> Path:
     """Convert and post-process inside ``stage``; returns the usda path
     relative to it."""
@@ -120,6 +133,7 @@ def convert_into(urdf, stage, packages, contact, drives, sensor_list, report: Lo
     apply_contact(usd_path, contact)
     if sensor_list is not None:
         apply_sensors(usd_path, sensor_list)
+        _register_depth_losses(report, sensor_list)
     return usd_path.relative_to(stage)
 
 

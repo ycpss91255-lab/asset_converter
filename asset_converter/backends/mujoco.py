@@ -95,6 +95,13 @@ def _apply_friction(spec: mujoco.MjSpec, contact: str | Path | None) -> None:
         raise ContactError(f"{contact}: no collision for link(s): {', '.join(sorted(unused))}")
 
 
+def force_range_attrs(effort: float | None) -> dict[str, str]:
+    """Return MJCF actuator force limits for a URDF joint's effort."""
+    if effort is not None and effort > 0:
+        return {"forcelimited": "true", "forcerange": f"{-effort} {effort}"}
+    return {"forcelimited": "false"}
+
+
 def _apply_joint_properties(
     model: ET.Element, robot: ET.Element, drives: Mapping[str, Drive],
 ) -> None:
@@ -133,7 +140,8 @@ def _apply_joint_properties(
 
 
 def _serialize_model(
-    spec: mujoco.MjSpec, drives: Mapping[str, Drive], contact: str | Path | None,
+    spec: mujoco.MjSpec, robot: ET.Element, drives: Mapping[str, Drive],
+    contact: str | Path | None,
 ) -> ET.Element:
     _apply_friction(spec, contact)
     model = ET.fromstring(spec.to_xml())
@@ -155,6 +163,10 @@ def _serialize_model(
 
     # MuJoCo servos take SI controls, so per-radian gains pass through directly.
     actuators = model.find("actuator")
+    limits = {
+        joint.attrib["name"]: joint.find("limit[@effort]")
+        for joint in robot.findall("joint[@name]")
+    }
     for name, drive in drives.items():
         if drive.mode == "position":
             gains = {"kp": str(drive.kp_Nm_rad), "kv": str(drive.kd_Nms_rad)}
@@ -164,7 +176,11 @@ def _serialize_model(
             continue
         if actuators is None:
             actuators = ET.SubElement(model, "actuator")
-        ET.SubElement(actuators, drive.mode, name=name, joint=name, **gains)
+        limit = limits.get(name)
+        effort = float(limit.attrib["effort"]) if limit is not None else None
+        ET.SubElement(
+            actuators, drive.mode, name=name, joint=name, **gains, **force_range_attrs(effort),
+        )
     return model
 
 
@@ -181,7 +197,7 @@ def _write_model(
     compiler.attrib.update(angle="radian", discardvisual="false", fusestatic="false",
                            meshdir=str(stage / "meshes"))
     spec = _import_with_base_rule(robot, compiler)
-    model = _serialize_model(spec, drives, contact)
+    model = _serialize_model(spec, robot, drives, contact)
     _apply_joint_properties(model, robot, drives)
     # The MJCF writer rounds to six significant digits. Keep the imported
     # mass at full precision so reloading preserves the total URDF mass.
