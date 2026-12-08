@@ -74,7 +74,41 @@ def test_cli_preserves_fixed_links_and_visuals(tmp_path, load_mjcf, count):
     assert model.geom_type[marker.geomadr[0]] == mujoco.mjtGeom.mjGEOM_SPHERE
     assert count(model, "actuator") == count(model, "sensor") == 0
     collision = model.body("forearm").geomadr[0]
-    assert model.geom_friction[collision] == pytest.approx(default.geom_friction[0])
+    assert model.geom_friction[collision] == pytest.approx((0.42, 0.005, 0.0001))
+
+
+@pytest.mark.parametrize("friction", [0.9, 0.0, None],
+                         ids=["listed", "zero", "no-contact-file"])
+def test_friction_is_explicit_on_each_collision_geom(tmp_path, load_mjcf, friction):
+    urdf = tmp_path / "arm.urdf"
+    urdf.write_text("""<robot name="arm">
+      <link name="base">
+        <collision name="foot"><geometry><box size="1 1 1"/></geometry></collision>
+      </link>
+      <link name="forearm">
+        <collision name="pad"><geometry><box size="0.1 0.2 0.3"/></geometry></collision>
+        <collision name="tip"><geometry><sphere radius="0.1"/></geometry></collision>
+        <visual name="cover"><geometry><cylinder radius="0.2" length="1"/></geometry></visual>
+      </link>
+      <joint name="mount" type="fixed"><parent link="base"/><child link="forearm"/></joint>
+    </robot>""")
+    out = tmp_path / "out"
+    args = _args(urdf, out)
+    if friction is not None:
+        tables = f'[[link]]\nlink = "forearm"\nfriction = {friction}\n'
+        args.extend(["--contact", _toml(tmp_path, "contact", tables)])
+    assert main(args) == 0
+
+    xml = out / "arm.xml"
+    model = load_mjcf(xml)
+    geoms = {g.get("name"): g for g in ET.parse(xml).findall(".//worldbody//geom")}
+    forearm_mu = 1.0 if friction is None else friction
+    for name, mu in [("foot", 1.0), ("pad", forearm_mu), ("tip", forearm_mu)]:
+        expected = pytest.approx((mu, 0.005, 0.0001))
+        assert model.geom_friction[model.geom(name).id] == expected
+        # A compiled model alone cannot distinguish an omitted default.
+        assert tuple(map(float, geoms[name].attrib["friction"].split())) == expected
+    assert "friction" not in geoms["cover"].attrib
 
 
 def test_backend_imports_without_pxr():
@@ -137,6 +171,8 @@ def test_package_mesh_loads_from_relocated_output(tmp_path, load_mjcf, monkeypat
     ("actuation", _ACTUATION.replace("elbow", "absent_joint"), "absent_joint"),
     ("sensors", _SENSORS.replace("marker", "absent_link"), "absent_link"),
     ("contact", _CONTACT.replace("0.42", "-1"), "friction"),
+    pytest.param("contact", _CONTACT.replace("forearm", "marker"), "marker",
+                 id="contact-visual-only-link"),
 ])
 def test_invalid_config_exits_1_before_output(tmp_path, capsys, name, tables, problem):
     urdf = tmp_path / "arm.urdf"
