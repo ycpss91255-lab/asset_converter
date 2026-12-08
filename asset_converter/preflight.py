@@ -77,8 +77,8 @@ def check_urdf(
     packages: Mapping[str, str | Path] | None = None,
     *,
     target: Literal["isaac", "mujoco"] = "isaac",
-) -> None:
-    """Raise PreflightError listing every mesh problem in the URDF."""
+) -> ET.Element:
+    """Return the URDF root or raise PreflightError listing its problems."""
     urdf_path = Path(urdf_path)
     try:
         root = ET.parse(str(urdf_path)).getroot()
@@ -118,3 +118,4 @@ def check_urdf(
                             problems.append(f"mtllib '{mtl}' missing for OBJ: {uri}")
     if problems:
         raise PreflightError(problems)
+    return root
