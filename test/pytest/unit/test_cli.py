@@ -105,7 +105,7 @@ def test_output_required_exit2(urdf):
 
 
 def test_unknown_target_exit2(urdf, tmp_path):
-    assert main(["model", str(urdf), "--target", "mujoco",
+    assert main(["model", str(urdf), "--target", "unknown",
                  "-o", str(tmp_path / "out")]) == 2
 
 

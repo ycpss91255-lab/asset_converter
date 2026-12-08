@@ -27,6 +27,7 @@ just docker run -- python -m asset_converter model <robot.urdf> --target isaac -
 ```
 
 - `--target` is required. `isaac` writes USD. `gazebo` validates the inputs and checks for `gz` on `PATH`. Until SDF output is available (#148), it exits with code 1 and preserves existing output.
+- `just docker run -- python -m asset_converter model robot.urdf --target mujoco -o OUT` writes `OUT/robot.xml` and any referenced meshes.
 - `--package NAME=PATH` maps a `package://NAME` root and can be repeated.
 - The TOML files are optional and are never searched for automatically.
 - Exit codes: `0` success; `1` conversion or validation failure (message names the file or field, no traceback, no output left behind); `2` usage error.

@@ -37,7 +37,8 @@ def _build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
     m = sub.add_parser("model", help="convert a URDF for the selected simulator")
     m.add_argument("urdf", help="robot .urdf file")
-    m.add_argument("--target", required=True, choices=["isaac", "gazebo"],
+    m.add_argument("--target", required=True,
+                   choices=["isaac", "gazebo", "mujoco"],
                    help="simulator backend")
     m.add_argument("-o", "--output", required=True, metavar="OUT",
                    help="output directory")
@@ -58,11 +59,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         return e.code if isinstance(e.code, int) else EXIT_USAGE
 
     try:
-        product = convert_model(
-            args.target, args.urdf, args.output, packages=dict(args.package),
-            contact=args.contact, actuation=args.actuation,
-            sensors=args.sensors,
-        )
+        if args.target == "mujoco":
+            from asset_converter.backends.mujoco import convert_urdf
+            product = convert_urdf(
+                args.urdf, args.output, packages=dict(args.package),
+                contact=args.contact, actuation=args.actuation,
+                sensors=args.sensors,
+            )
+        else:
+            product = convert_model(
+                args.target, args.urdf, args.output,
+                packages=dict(args.package),
+                contact=args.contact, actuation=args.actuation,
+                sensors=args.sensors,
+            )
     except (ValueError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
         return EXIT_FAILED

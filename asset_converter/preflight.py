@@ -37,7 +37,7 @@ class PreflightError(ValueError):
         )
 
 
-def _resolve(
+def resolve_mesh_uri(
     uri: str, base: Path, packages: Mapping[str, str | Path]
 ) -> tuple[Path | None, str | None]:
     """Return (path, None) or (None, problem)."""
@@ -92,7 +92,7 @@ def check_urdf(
         if not uri:
             problems.append("mesh element without filename")
             continue
-        path, problem = _resolve(uri, urdf_path.parent, packages)
+        path, problem = resolve_mesh_uri(uri, urdf_path.parent, packages)
         if problem:
             problems.append(problem)
             continue
