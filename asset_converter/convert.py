@@ -13,7 +13,7 @@ from asset_converter.contact import load_contact
 from asset_converter.frontends.actuation import load_actuation
 from asset_converter.frontends.sensors import load_sensors
 from asset_converter.loss_report import LossReport
-from asset_converter.preflight import check_urdf
+from asset_converter.preflight import PreflightError, check_urdf
 
 
 class ConvertError(ValueError):
@@ -101,9 +101,12 @@ def convert_model(
 
     urdf = Path(urdf_path).resolve()
     out = Path(out_dir).resolve()
-    # Raises PreflightError (unwrapped) before the converter can silently
-    # degrade; relative package paths resolve against the URDF dir.
-    check_urdf(urdf, packages)
+    try:
+        check_urdf(urdf, packages)
+    except PreflightError as exc:
+        if target == "gazebo":
+            raise ConvertError(str(exc)) from exc
+        raise
     backend_contact = contact
     if contact is not None:
         if target == "gazebo":
