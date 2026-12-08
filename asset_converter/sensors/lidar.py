@@ -31,7 +31,7 @@ _NS = "omni:sensor:Core:"
 _EMITTER = _NS + "emitterState:s001:"
 _API = "OmniSensorGenericLidarCoreAPI"
 _ARRAYS = ("azimuthDeg", "elevationDeg", "channelId", "fireTimeNs")
-_TICK_RATE_HZ = 10.0
+_ROTARY_TICK_RATE_HZ = 10.0
 
 
 class LidarError(ValueError):
@@ -87,7 +87,16 @@ def _author_lidar(stage, path, *, scan_type, azimuths_deg, elevations_deg,
     attr(_NS + "nearRangeM", Sdf.ValueTypeNames.Float, float(range_min_m))
     attr(_NS + "farRangeM", Sdf.ValueTypeNames.Float, float(range_max_m))
     attr(_NS + "accumulateOutputs", Sdf.ValueTypeNames.Bool, True)
-    attr("omni:sensor:tickRate", Sdf.ValueTypeNames.Float, _TICK_RATE_HZ)
+    tick_rate = _ROTARY_TICK_RATE_HZ
+    if scan_type == "SOLID_STATE":
+        tick_rate = float(scan_rate_hz)
+        attr(_NS + "numLines", Sdf.ValueTypeNames.UInt, 1)
+        attr(_NS + "numRaysPerLine", Sdf.ValueTypeNames.UIntArray, Vt.UIntArray([n]))
+        attr(_NS + "maxReturns", Sdf.ValueTypeNames.UInt, 1)
+        attr(_NS + "azimuthErrorStd", Sdf.ValueTypeNames.Float, 0.0)
+        attr(_NS + "elevationErrorStd", Sdf.ValueTypeNames.Float, 0.0)
+        attr(_EMITTER + "bank", Sdf.ValueTypeNames.UIntArray, Vt.UIntArray([0] * n))
+    attr("omni:sensor:tickRate", Sdf.ValueTypeNames.Float, tick_rate)
 
     attr(_EMITTER + "azimuthDeg", Sdf.ValueTypeNames.FloatArray,
          Vt.FloatArray([float(a) for a in azimuths_deg]))
@@ -128,7 +137,14 @@ def author_lidar_2d(stage, path, *, samples, scan_rate_hz, min_angle_deg,
         # Core azimuth is clockwise while link-frame azimuth is counterclockwise.
         step = span / max(samples - 1, 1)
         azimuths = [-(min_angle_deg + i * step) for i in range(samples)]
-        fire_ns = [round(i * 1_000_000_000 / (samples * rate)) for i in range(samples)]
+        # The TiM781 grid starts 45 degrees into the revolution (tick 135 of
+        # 1080, #108). Other grids start their clock at the first beam.
+        first_phase_deg = 0.0
+        if (samples == 811 and math.isclose(min_angle_deg, -45.0)
+                and math.isclose(max_angle_deg, 225.0)):
+            first_phase_deg = 45.0
+        fire_ns = [round((first_phase_deg + i * step) * 1_000_000_000 / (360 * rate))
+                   for i in range(samples)]
         firing_rate = rate
     else:
         raise LidarError(f"invalid 2D lidar angle span {span:g} deg "

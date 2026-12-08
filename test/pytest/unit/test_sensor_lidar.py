@@ -102,11 +102,13 @@ def test_single_rotating_emitter():
     assert list(_get(prim, pre + "channelId")) == [1]  # #116: 1-based
 
 
-@pytest.mark.parametrize("lo,hi,samples,rate", [
-    (-135, 135, 271, 10),
-    (-45, 225, 811, 15),
-])
-def test_partial_sweep_schedules_one_emitter_per_sample(lo, hi, samples, rate):
+# Reference grids and encoder ticks from the SOLID_STATE measurements in #108.
+@pytest.mark.parametrize("lo,hi,samples,rate,ticks_per_deg,first_tick,tick_hz", [
+    (-135, 135, 271, 10, 1, 0, 3600),
+    (-45, 225, 811, 15, 3, 135, 16200),
+], ids=["271-at-10Hz", "TiM781-811-at-15Hz"])
+def test_partial_sweep_matches_measured_emitter_schedule(
+        lo, hi, samples, rate, ticks_per_deg, first_tick, tick_hz):
     prim = _author(_stage(), min_angle_deg=lo, max_angle_deg=hi,
                    samples=samples, scan_rate_hz=rate)
     core = "omni:sensor:Core:"
@@ -120,26 +122,51 @@ def test_partial_sweep_schedules_one_emitter_per_sample(lo, hi, samples, rate):
     assert _get(prim, core + "numberOfChannels") == samples
 
     # Isaac Core azimuth has the opposite sign to link-frame azimuth (#108).
-    link_angles = [-a for a in _get(prim, emitter + "azimuthDeg")]
-    step = (hi - lo) / (samples - 1)
-    assert link_angles == pytest.approx([lo + i * step for i in range(samples)])
+    assert list(_get(prim, emitter + "azimuthDeg")) == pytest.approx(
+        [-lo - i / ticks_per_deg for i in range(samples)])
     assert list(_get(prim, emitter + "elevationDeg")) == [0.0] * samples
     assert list(_get(prim, emitter + "channelId")) == list(range(1, samples + 1))
     assert list(_get(prim, emitter + "fireTimeNs")) == [
-        round(i * 1_000_000_000 / (samples * rate)) for i in range(samples)]
+        round((first_tick + i) * 1_000_000_000 / tick_hz) for i in range(samples)]
 
 
-def test_partial_sweep_preserves_schema_and_common_attributes():
-    common = dict(scan_rate_hz=15, range_min_m=0.25, range_max_m=12.5,
+@pytest.mark.parametrize("lo,hi,samples,rate", [
+    (-135, 135, 271, 10), (-45, 225, 811, 15),
+], ids=["271-at-10Hz", "TiM781-811-at-15Hz"])
+def test_partial_sweep_authors_measured_solid_state_attributes(lo, hi, samples, rate):
+    common = dict(scan_rate_hz=rate, range_min_m=0.25, range_max_m=12.5,
                   translation=(1, 2, 3), rpy_deg=(0, 0, 90))
     rotary = _author(_stage(), **common)
-    partial = _author(_stage(), min_angle_deg=-90, max_angle_deg=90, **common)
+    partial = _author(_stage(), min_angle_deg=lo, max_angle_deg=hi, samples=samples, **common)
     assert partial.GetMetadata("apiSchemas") == rotary.GetMetadata("apiSchemas")
     attrs = {a.GetName(): a.GetTypeName() for a in partial.GetAuthoredAttributes()}
-    assert attrs == {a.GetName(): a.GetTypeName() for a in rotary.GetAuthoredAttributes()}
-    assert set(attrs) == _OFFICIAL_ATTRS  # minReflectance uses the Isaac default
+    core = "omni:sensor:Core:"
+    bank = core + "emitterState:s001:bank"
+    rotary_types = {a.GetName(): a.GetTypeName() for a in rotary.GetAuthoredAttributes()}
+    assert set(rotary_types) == _OFFICIAL_ATTRS
+    measured_types = rotary_types | {
+        core + "numLines": Sdf.ValueTypeNames.UInt,
+        core + "numRaysPerLine": Sdf.ValueTypeNames.UIntArray,
+        core + "maxReturns": Sdf.ValueTypeNames.UInt,
+        bank: Sdf.ValueTypeNames.UIntArray,
+    }
+    # The 271-beam reference explicitly zeroes both angular errors.
+    error_types = {core + field: Sdf.ValueTypeNames.Float
+                   for field in ("azimuthErrorStd", "elevationErrorStd")}
+    if samples == 271:
+        assert attrs == measured_types | error_types
+        for name in error_types:
+            assert _get(partial, name) == 0.0
+    else:
+        assert measured_types.items() <= attrs.items()
+        assert attrs.items() <= (measured_types | error_types).items()
+    assert _get(partial, core + "numLines") == 1
+    assert list(_get(partial, core + "numRaysPerLine")) == [samples]
+    assert _get(partial, core + "maxReturns") == 1
+    assert list(_get(partial, bank)) == [0] * samples
+    assert _get(partial, "omni:sensor:tickRate") == rate
     for name in ("omni:sensor:Core:nearRangeM", "omni:sensor:Core:farRangeM",
-                 "omni:sensor:Core:accumulateOutputs", "omni:sensor:tickRate",
+                 "omni:sensor:Core:accumulateOutputs",
                  "xformOp:translate", "xformOp:rotateXYZ", "xformOpOrder"):
         assert _get(partial, name) == _get(rotary, name)
 
