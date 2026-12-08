@@ -336,6 +336,7 @@ RUN curl -fsSL https://packages.osrfoundation.org/gazebo.gpg -o /usr/share/keyri
         "gz-${GZ_DISTRO}" \
         libegl1 \
         libgl1-mesa-dri \
+    && if [ "${GZ_DISTRO}" = ionic ]; then apt-get install -y --no-install-recommends sdformat15-cli; fi \
     && rm -rf /var/lib/apt/lists/*
 
 # Lint tools (from pre-built test-tools image; see TEST_TOOLS_IMAGE at top)
