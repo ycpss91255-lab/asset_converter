@@ -16,7 +16,7 @@ def test_software_rendering_packages_are_explicitly_installed():
 
 
 def test_version_checks_skip_when_gz_is_missing(tmp_path):
-    smoke_test = Path(__file__).with_name("test_gazebo_cli.py")
+    smoke_test = Path(__file__).with_name("test_gz_versions.py")
     result = subprocess.run(
         [
             sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
