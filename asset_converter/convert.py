@@ -92,8 +92,9 @@ def _publish(stage: Path, out: Path) -> None:
                     shutil.copy2(dst, backup, follow_symlinks=False)
                 incoming = tmp / "incoming"
                 shutil.move(src, incoming)
-                incoming.replace(dst)
+                # A signal can interrupt us immediately after the rename.
                 rollback.callback(backup.replace, dst)
+                incoming.replace(dst)
             rollback.pop_all()
 
 
