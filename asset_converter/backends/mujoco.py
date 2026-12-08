@@ -14,7 +14,7 @@ from typing import Mapping
 import mujoco
 
 from asset_converter.contact import DEFAULT_FRICTION, ContactError, load_contact
-from asset_converter.convert import ConvertError, check_joint_values
+from asset_converter.convert import ConvertError, check_joint_values, convert_model
 from asset_converter.frontends.actuation import load_actuation
 from asset_converter.frontends.sensors import load_sensors
 from asset_converter.ir.model import Drive, Sensor
@@ -314,10 +314,16 @@ def convert_urdf(
     sensors: str | Path | None = None,
     *,
     strict: bool = False,
+    xacro_args: Mapping[str, str] | None = None,
 ) -> Path:
+    return convert_model(
+        "mujoco", urdf_path, out_dir, packages, contact, actuation, sensors,
+        strict=strict, xacro_args=xacro_args,
+    )
+
+
+def convert_prepared_urdf(urdf, out, packages, contact, actuation, sensors, *, strict) -> Path:
     """Publish the MJCF and loss report, rejecting reported losses in strict mode."""
-    urdf = Path(urdf_path).resolve()
-    out = Path(out_dir).resolve()
     robot = check_urdf(urdf, packages, target="mujoco")
     if robot.tag != "robot":
         raise ValueError(f"{urdf}: expected a URDF <robot> root")

@@ -9,8 +9,8 @@ Collects *all* problems before conversion instead of failing on the first:
 * ``package://`` name not present in the package map
 * OBJ whose ``mtllib`` file is missing
 * Isaac link with collision geometry but no positive inertial mass
-* unexpanded xacro expressions (``${...}`` / ``$(...)``) in any attribute;
-  xacro expansion is the caller's job, not done here
+* unexpanded xacro expressions (``${...}`` / ``$(...)``) in any attribute
+  of the URDF passed to preflight
 
 Pure stdlib; no pxr required.
 """
