@@ -23,7 +23,8 @@ just docker run -- python -m asset_converter model <robot.urdf> --target isaac -
     [--package NAME=PATH]... \
     [--actuation config/actuation.toml] \
     [--sensors config/sensors.toml] \
-    [--contact config/contact.toml]
+    [--contact config/contact.toml] \
+    [--variants config/variants.toml]
 ```
 
 - `--target` is required. `isaac` writes USD. `gazebo` uses `gz sdf -p` to convert a URDF and `gz sdf -k` to validate the model before publishing `OUT/<model-name>/model.sdf`, `model.config`, and a `meshes/` directory. Mesh URIs are kept as emitted by the parser.
@@ -33,11 +34,52 @@ just docker run -- python -m asset_converter model <robot.urdf> --target isaac -
 - The TOML files are optional and are never searched for automatically.
 - Exit codes: `0` success; `1` conversion or validation failure (message names the file or field, no traceback, no output left behind); `2` usage error.
 
+### Color variants
+
+Use `--variants config/variants.toml` with `--target isaac` to add a USD `color` variant set to the model’s `defaultPrim`. Only the Isaac target supports this option. The model opens with `wood` selected. Switching variants changes the visual material on the links listed in `bindings`.
+
+The TOML format is provisional. The final format will follow sim_asset’s decision. This example assumes the URDF defines a link named `deck` and a material named `enamel`. Each binding accepts either a URDF material name or `diffuse_rgb` with three components in the range [0, 1].
+
+```toml
+schema_version = "1.0"
+
+[[variant_set]]
+name = "color"
+default = "wood"
+
+[[variant_set.variant]]
+name = "wood"
+bindings = [{ link = "deck", material = { diffuse_rgb = [0.5, 0.25, 0.125] } }]
+
+[[variant_set.variant]]
+name = "white"
+bindings = [{ link = "deck", material = "enamel" }]
+```
+
+## Gazebo sensors
+
+With `--sensors`, each sensor is mounted in its URDF link frame and publishes on `<model>/<sensor>` when the world loads the corresponding sensor system. For a horizontal lidar scan with `N` samples, a span within one step (`2π/N`) of a full turn uses `min_angle + 2π - 2π/N` as its last angle. Partial scans keep both configured endpoints.
+
 ## Known limitation in Isaac Sim
 
 In PhysX 6.2, a `UsdGeom.Cylinder` collider makes no contact with a `Cube` ground collider that has a half-thickness of 0.025–0.1 m and a width of at least 40 m. A wheel with this collider can spin without moving the robot forward. The root cause in PhysX is still unconfirmed.
 
 Use a `UsdGeom.Plane`, a zero-thickness `UsdGeom.Mesh` plane, or a `Cube` with a half-thickness of at least 0.25 m for the ground. If the scene requires a thin `Cube`, enable the runtime setting `/physics/collisionApproximateCylinders=true`.
+
+## Isaac USD output
+
+Open `OUT/<robot-name>.usda` and keep its sibling `Payload/` directory with it. The root layer loads `Payload/Contents.usda` as a payload. The converter keeps the native urdf-usd-converter 0.4.0 layout. [Structure decision and example output](https://github.com/ycpss91255-lab/asset_converter/issues/80#issuecomment-7526724900)
+
+| File in `Payload/` | Contents |
+| --- | --- |
+| `Contents.usda` | Composes the physics, geometry, and available material layers. |
+| `Geometry.usda` | Places visual and collision shapes in the link hierarchy. |
+| `GeometryLibrary.usdc` | Stores reusable mesh data referenced by the geometry layer. |
+| `Materials.usda` | References material definitions and binds them to visual geometry. |
+| `MaterialsLibrary.usdc` | Stores reusable material and shader definitions. |
+| `Physics.usda` | Defines rigid bodies, mass and inertia, joints, articulation roots, and collision APIs. USD Physics and Newton attributes share this layer. |
+
+Meshes and materials determine which libraries are present. With primitive shapes alone, the package can contain just the contents, geometry, and physics layers under `Payload/`.
 
 ## Mesh formats and color
 

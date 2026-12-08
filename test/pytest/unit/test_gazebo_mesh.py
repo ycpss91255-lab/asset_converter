@@ -1,3 +1,4 @@
+import shlex
 import shutil
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -95,9 +96,132 @@ def test_obj_material_and_texture_resolve_after_relocation(gazebo_model, tmp_pat
     assert texture.read_bytes() == pixels
 
 
+@pytest.mark.parametrize(("directive", "options"), [
+    ("map_Kd", "-s 1 2 3 -o -0.5 0"),
+    ("bump", "-bm 0.25"),
+    ("disp", ""),
+])
+def test_mtl_texture_options_and_quoted_filename(
+    gazebo_model, tmp_path, textured_obj, directive, options,
+):
+    package = textured_obj["mesh"].parent
+    texture = textured_obj["texture"]
+    texture = texture.rename(texture.with_name("red paint.ppm"))
+    pixels = texture.read_bytes()
+    textured_obj["material"].write_text(
+        f'newmtl paint\n{directive} {options} "textures/red paint.ppm"\n'
+    )
+    product = convert_model("gazebo", gazebo_model, tmp_path / "out", packages={"parts": package})
+    package.rename(tmp_path / "unavailable")
+
+    meshes = product.parent / "meshes"
+    uri, = ET.parse(product).findall(".//visual/geometry/mesh/uri")
+    obj = _bundled_path(product.parent, uri.text, meshes)
+    mtl = _bundled_path(obj.parent, _reference(obj, "mtllib"), meshes)
+    *bundled_options, reference = shlex.split(_reference(mtl, directive))
+    assert bundled_options == options.split()
+    assert _bundled_path(mtl.parent, reference, meshes).read_bytes() == pixels
+
+
+def test_same_name_objs_keep_distinct_materials_and_textures(gazebo_model, tmp_path, textured_obj):
+    visual = textured_obj["mesh"].parent
+    collision = shutil.copytree(visual, tmp_path / "collision")
+    collision_texture = collision / textured_obj["texture"].relative_to(visual)
+    collision_texture.write_bytes(b"P6\n1 1\n255\n\x00\x00\xff")
+    _add_meshes(gazebo_model, collision="package://collision/cover.obj")
+    expected = {
+        "visual": textured_obj["texture"].read_bytes(),
+        "collision": collision_texture.read_bytes(),
+    }
+    packages = {"parts": visual, "collision": collision}
+    product = convert_model("gazebo", gazebo_model, tmp_path / "out", packages=packages)
+    visual.rename(tmp_path / "unavailable-visual")
+    collision.rename(tmp_path / "unavailable-collision")
+
+    meshes = product.parent / "meshes"
+    root = ET.parse(product)
+    objs, mtls = set(), set()
+    for role, pixels in expected.items():
+        uri, = root.findall(f".//{role}/geometry/mesh/uri")
+        obj = _bundled_path(product.parent, uri.text, meshes)
+        mtl = _bundled_path(obj.parent, _reference(obj, "mtllib"), meshes)
+        assert _bundled_path(mtl.parent, _reference(mtl, "map_Kd"), meshes).read_bytes() == pixels
+        objs.add(obj)
+        mtls.add(mtl)
+    assert len(objs) == len(mtls) == 2
+
+
 @pytest.mark.parametrize("missing", ["mesh", "material", "texture"])
 def test_missing_mesh_or_dependency_raises_convert_error(gazebo_model, tmp_path, textured_obj, missing):
     package = textured_obj["mesh"].parent
-    textured_obj[missing].rename(tmp_path / "unavailable")
-    with pytest.raises(ConvertError):
-        convert_model("gazebo", gazebo_model, tmp_path / "out", packages={"parts": package})
+    dependency = textured_obj[missing]
+    dependency.unlink()
+    out = tmp_path / "out"
+    with pytest.raises(ConvertError) as exc:
+        convert_model("gazebo", gazebo_model, out, packages={"parts": package})
+    assert dependency.name in str(exc.value)
+    assert not out.exists()
+
+
+@pytest.fixture(params=[
+    ("1.4.1", "http://www.collada.org/2005/11/COLLADASchema"),
+    ("1.5.0", "http://www.collada.org/2008/03/COLLADASchema"),
+], ids=["collada-1.4", "collada-1.5"])
+def textured_dae(gazebo_model, tmp_path, request):
+    version, namespace = request.param
+    package = tmp_path / "description"
+    mesh = package / "geometry" / "cover.dae"
+    mesh.parent.mkdir(parents=True)
+    textures = package / "textures"
+    textures.mkdir()
+    root = ET.Element("COLLADA", xmlns=namespace, version=version)
+    library = ET.SubElement(root, "library_images")
+    pixels = {"red": b"P6\n1 1\n255\n\xff\x00\x00", "blue": b"P6\n1 1\n255\n\x00\x00\xff"}
+    for color, contents in pixels.items():
+        (textures / f"{color}.ppm").write_bytes(contents)
+        image = ET.SubElement(library, "image", id=color)
+        reference = ET.SubElement(image, "init_from")
+        if version == "1.5.0":
+            reference = ET.SubElement(reference, "ref")
+        reference.text = f"../textures/{color}.ppm"
+    # A 1.4 effect's init_from names an image ID inside the DAE.
+    if version == "1.4.1":
+        effect = ET.SubElement(ET.SubElement(root, "library_effects"), "effect", id="paint")
+        profile = ET.SubElement(effect, "profile_COMMON")
+        param = ET.SubElement(profile, "newparam", sid="paintSurface")
+        surface = ET.SubElement(param, "surface", type="2D")
+        ET.SubElement(surface, "init_from").text = "red"
+    ET.ElementTree(root).write(mesh)
+    _add_meshes(gazebo_model, visual="package://parts/geometry/cover.dae")
+    return package, namespace, version, pixels
+
+
+def test_dae_images_resolve_after_relocation(gazebo_model, tmp_path, textured_dae):
+    package, namespace, version, pixels = textured_dae
+    product = convert_model("gazebo", gazebo_model, tmp_path / "out", packages={"parts": package})
+    package.rename(tmp_path / "unavailable")
+    model_dir = product.parent.rename(tmp_path / "relocated")
+
+    uri, = ET.parse(model_dir / product.name).findall(".//visual/geometry/mesh/uri")
+    meshes = model_dir / "meshes"
+    dae = _bundled_path(model_dir, uri.text, meshes)
+    tree = ET.parse(dae)
+    ns = {"": namespace}
+    for color, contents in pixels.items():
+        path = f"library_images/image[@id='{color}']/init_from"
+        if version == "1.5.0":
+            path += "/ref"
+        reference = tree.findtext(path, namespaces=ns)
+        assert _bundled_path(dae.parent, reference, meshes).read_bytes() == contents
+    if version == "1.4.1":
+        assert tree.findtext(".//surface/init_from", namespaces=ns) == "red"
+
+
+def test_missing_dae_texture_raises_convert_error_without_output(gazebo_model, tmp_path, textured_dae):
+    package, _, _, _ = textured_dae
+    (package / "textures" / "blue.ppm").unlink()
+    out = tmp_path / "out"
+    with pytest.raises(ConvertError) as exc:
+        convert_model("gazebo", gazebo_model, out, packages={"parts": package})
+    assert "blue.ppm" in str(exc.value)
+    assert not out.exists()

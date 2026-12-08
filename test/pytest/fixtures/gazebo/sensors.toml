@@ -1,0 +1,56 @@
+schema_version = "1.0"
+
+[[sensor]]
+name = "front_rgb"
+type = "camera"
+link = "mount"
+update_rate_hz = 29.5
+width_px = 640
+height_px = 480
+horizontal_fov_rad = 1.1
+clip_near_m = 0.03
+clip_far_m = 50
+
+[[sensor]]
+name = "front_depth"
+type = "depth_camera"
+link = "mount"
+update_rate_hz = 15
+width_px = 320
+height_px = 240
+horizontal_fov_rad = 0.9
+clip_near_m = 0.04
+clip_far_m = 20
+depth_min_m = 0.6
+depth_max_m = 8.5
+
+[[sensor]]
+name = "planar_scan"
+type = "2d_lidar"
+link = "base"
+update_rate_hz = 12
+samples = 360
+min_angle_rad = -3.141592653589793
+max_angle_rad = 3.141592653589793
+range_min_m = 0.1
+range_max_m = 12
+
+[[sensor]]
+name = "volume_scan"
+type = "3d_lidar"
+link = "forearm"
+update_rate_hz = 8
+samples = 720
+min_angle_rad = 0.0
+max_angle_rad = 6.283185307179586
+range_min_m = 0.25
+range_max_m = 24
+channels = 16
+vertical_min_angle_rad = -0.25
+vertical_max_angle_rad = 0.25
+
+[[sensor]]
+name = "body_imu"
+type = "imu"
+link = "base"
+update_rate_hz = 125

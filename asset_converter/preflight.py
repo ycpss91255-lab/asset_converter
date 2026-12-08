@@ -1,4 +1,4 @@
-"""Pre-flight validation of a URDF's mesh references.
+"""Pre-flight validation of a URDF before model conversion.
 
 Collects *all* problems before conversion instead of failing on the first:
 
@@ -8,6 +8,7 @@ Collects *all* problems before conversion instead of failing on the first:
   and absolute paths)
 * ``package://`` name not present in the package map
 * OBJ whose ``mtllib`` file is missing
+* Isaac link with collision geometry but no positive inertial mass
 * unexpanded xacro expressions (``${...}`` / ``$(...)``) in any attribute;
   xacro expansion is the caller's job, not done here
 
@@ -16,6 +17,7 @@ Pure stdlib; no pxr required.
 
 from __future__ import annotations
 
+import math
 import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -25,6 +27,7 @@ from urllib.parse import unquote, urlparse
 SUPPORTED_MESH_EXTENSIONS = (".stl", ".obj", ".dae")
 _MESH_EXTENSIONS_BY_TARGET = {
     "isaac": SUPPORTED_MESH_EXTENSIONS,
+    "gazebo": SUPPORTED_MESH_EXTENSIONS,
     "mujoco": (".stl", ".obj", ".msh"),
 }
 _XACRO_EXPR = re.compile(r"\$\{[^}]*\}|\$\([^)]*\)")
@@ -72,13 +75,24 @@ def obj_material_libraries(line: str) -> list[str]:
     return []
 
 
+def _has_positive_mass(link: ET.Element) -> bool:
+    mass = link.find("inertial/mass")
+    if mass is None:
+        return False
+    try:
+        value = float(mass.get("value", ""))
+    except ValueError:
+        return False
+    return math.isfinite(value) and value > 0
+
+
 def check_urdf(
     urdf_path: str | Path,
     packages: Mapping[str, str | Path] | None = None,
     *,
-    target: Literal["isaac", "mujoco"] = "isaac",
+    target: Literal["isaac", "gazebo", "mujoco"] = "isaac",
 ) -> ET.Element:
-    """Return the URDF root or raise PreflightError listing its problems."""
+    """Return the URDF root or raise PreflightError listing the target's problems."""
     urdf_path = Path(urdf_path)
     try:
         root = ET.parse(str(urdf_path)).getroot()
@@ -116,6 +130,12 @@ def check_urdf(
                     for mtl in obj_material_libraries(line):
                         if not (path.parent / mtl).is_file():
                             problems.append(f"mtllib '{mtl}' missing for OBJ: {uri}")
+    if target == "isaac":
+        for link in root.findall("link[collision]"):
+            if not _has_positive_mass(link):
+                problems.append(
+                    f"link {link.get('name')!r} has collision and requires a positive inertial mass"
+                )
     if problems:
         raise PreflightError(problems)
     return root

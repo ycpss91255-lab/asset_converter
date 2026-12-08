@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 import tomllib
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Mapping
 
@@ -29,7 +30,7 @@ _LINK_KEYS = {"link", "friction", "extras"}
 
 
 class ContactError(ValueError):
-    """Invalid contact.toml or contact/USD mismatch (all problems listed)."""
+    """Invalid contact.toml or contact/model mismatch (all problems listed)."""
 
 
 def _parse(path: str | Path) -> tuple[dict[str, float], list[str], dict[str, int]]:
@@ -96,12 +97,19 @@ def _parse(path: str | Path) -> tuple[dict[str, float], list[str], dict[str, int
     return entries, errors, index
 
 
-def load_contact(path: str | Path) -> dict[str, float]:
+def load_contact(path: str | Path, *, urdf: str | Path | None = None) -> dict[str, float]:
     """Parse and validate contact.toml -> {link name: friction}.
 
+    If a URDF is supplied, each listed link must own a collision in it.
     Raises ContactError listing every problem, each naming its field.
     """
-    entries, errors, _ = _parse(path)
+    entries, errors, index = _parse(path)
+    if urdf is not None and not errors:
+        links = ET.parse(urdf).getroot().findall("link")
+        errors = _link_errors(
+            entries, index, urdf, {link.get("name") for link in links},
+            {link.get("name") for link in links if link.find("collision") is not None},
+        )
     if errors:
         raise ContactError(_format(path, errors))
     return entries
@@ -109,6 +117,19 @@ def load_contact(path: str | Path) -> dict[str, float]:
 
 def _format(path: object, errors: list[str]) -> str:
     return f"{path}: {len(errors)} error(s):\n  " + "\n  ".join(errors)
+
+
+def _link_errors(overrides, index, model_path, links, with_collision) -> list[str]:
+    errors = []
+    for name in sorted(set(overrides) - links):
+        errors.append(f"link {name!r}: no such link in {model_path}")
+    for name in sorted((set(overrides) & links) - with_collision):
+        where = f"link[{index[name]}].link" if name in index else "link"
+        errors.append(
+            f"{where}: link {name!r} has no collision, "
+            "friction has nowhere to be written"
+        )
+    return errors
 
 
 def apply_contact(

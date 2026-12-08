@@ -288,6 +288,34 @@ EXPOSE 22
 ENTRYPOINT ["/entrypoint.sh"]
 CMD ["bash"]
 
+# Convert through the shipped CLI with its usd-exchange provider.
+FROM devel AS simready-sample
+COPY test/pytest/fixtures/simready/gate_arm.urdf test/pytest/fixtures/simready/base_visual.obj /tmp/
+RUN python -m asset_converter model /tmp/gate_arm.urdf --target isaac -o /tmp/gate_arm
+# The Robot-Body profile also checks the sample's publication metadata and thumbnail.
+COPY test/pytest/simready/package_sample.py /tmp/package_sample.py
+RUN python /tmp/package_sample.py /tmp/gate_arm/gate_arm.usda
+COPY test/pytest/fixtures/simready/gate_arm.png /tmp/gate_arm/.thumbs/256x256/gate_arm.usda.png
+
+# SimReady loads pxr from usd-core. Only the asset crosses the provider boundary.
+FROM devel-base AS simready-validator
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3-venv \
+    && rm -rf /var/lib/apt/lists/*
+ENV PATH="/opt/simready/bin:${PATH}"
+RUN python3 -m venv /opt/simready \
+    && python -m pip install --no-cache-dir --index-url https://pypi.org/simple \
+        usd-core==26.11 simready-validate==2026.10.0 \
+        simready-foundation-tier-core==2026.10.0 simready-foundation-tier-isaac==2026.10.0 \
+        pytest==8.4.2
+ENV SIMREADY_ROBOT_USD=/tmp/gate_arm/gate_arm.usda \
+    SIMREADY_REPORT=/tmp/robot-body.json
+COPY --from=simready-sample /tmp/gate_arm/ /tmp/gate_arm/
+COPY test/pytest/fixtures/simready/massless.usda /pytest_test/fixtures/simready/massless.usda
+COPY test/pytest/simready/ /pytest_test/simready/
+USER "${USER_NAME}"
+RUN python -m pytest -q -rx -p no:cacheprovider /pytest_test/simready/
+
 ############################## devel-test ##############################
 # Resolves to test-tools:<base-version> (local build.sh) or ghcr.io/.../test-tools:vX.Y.Z (CI).
 # hadolint ignore=DL3006
@@ -363,12 +391,15 @@ COPY asset_converter/ /pytest_pkg/asset_converter/
 COPY seed/ /pytest_seed/
 COPY test/pytest/ /pytest_test/
 COPY README*.md /pytest_test/
+COPY README*.md /lint/
+ENV SIMREADY_REPORT=/tmp/robot-body.json
+COPY --from=simready-validator /tmp/robot-body.json /tmp/robot-body.json
 
 ARG USER
 USER "${USER}"
 
 RUN bats /smoke_test/ \
-    && python -m pytest -q -p no:cacheprovider /pytest_test/
+    && python -m pytest -q -p no:cacheprovider --ignore=/pytest_test/simready /pytest_test/
 
 ############################## builder + runtime split (optional) ##############################
 # Three concrete stages for repos that need a separate runtime image

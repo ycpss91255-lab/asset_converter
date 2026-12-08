@@ -6,6 +6,7 @@ import pytest
 
 from asset_converter.backends import mujoco
 from asset_converter.convert import ConvertError, convert_model
+from asset_converter.preflight import PreflightError
 
 
 @pytest.mark.parametrize("convert", [
@@ -36,3 +37,16 @@ def test_rejects_infinite_joint_value(gazebo_model, tmp_path, convert, field, ra
     message = str(exc.value)
     assert re.search(r"\belbow\b", message), message
     assert re.search(rf"(?<![\w+-]){re.escape(raw)}\b", message), message
+
+
+def test_target_specific_preflight_before_joint_infinity_check(gazebo_model, tmp_path):
+    tree = ET.parse(gazebo_model)
+    tree.find("link[@name='forearm']/inertial/mass").set("value", "0")
+    tree.find("joint[@name='elbow']/limit").set("velocity", "inf")
+    tree.write(gazebo_model)
+
+    with pytest.raises(PreflightError, match=r"forearm.*positive inertial mass"):
+        convert_model("isaac", gazebo_model, tmp_path / "isaac")
+
+    with pytest.raises(ConvertError, match=r"\belbow\b.*\bvelocity\b.*\binf\b"):
+        convert_model("gazebo", gazebo_model, tmp_path / "gazebo")

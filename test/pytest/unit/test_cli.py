@@ -204,6 +204,34 @@ def test_model_bad_urdf_exit1(tmp_path, capsys):
     assert not out.exists()
 
 
+def test_isaac_preflight_reports_all_links_without_positive_mass(tmp_path, capsys, monkeypatch):
+    collision = '<collision><geometry><box size="1 1 1"/></geometry></collision>'
+    zero_mass = _INERTIAL.replace('value="1"', 'value="0"')
+    negative_mass = _INERTIAL.replace('value="1"', 'value="-1"')
+    urdf = tmp_path / "r.urdf"
+    urdf.write_text(
+        '<robot name="r">'
+        f'<link name="chassis">{collision}</link>'
+        f'<link name="wheel">{collision}{zero_mass}</link>'
+        f'<link name="caster">{collision}{negative_mass}</link>'
+        '<joint name="j1" type="fixed"><parent link="chassis"/><child link="wheel"/></joint>'
+        '<joint name="j2" type="fixed"><parent link="chassis"/><child link="caster"/></joint>'
+        '</robot>'
+    )
+
+    def unexpected_conversion(*args, **kwargs):
+        pytest.fail("Isaac conversion started before invalid link masses were reported")
+
+    monkeypatch.setattr("asset_converter.isaac.convert_into", unexpected_conversion)
+    out = tmp_path / "out"
+    rc = main(["model", str(urdf), "--target", "isaac", "-o", str(out)])
+    err = capsys.readouterr().err
+    assert rc == 1, err
+    for name in ("chassis", "wheel", "caster"):
+        assert name in err, err
+    assert not out.exists()
+
+
 def test_model_missing_urdf_exit1(tmp_path, capsys):
     rc = main(["model", str(tmp_path / "nope.urdf"), "--target", "isaac",
                "-o", str(tmp_path / "out")])
