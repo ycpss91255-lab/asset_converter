@@ -27,6 +27,7 @@ from asset_converter.contact import apply_contact, load_contact
 from asset_converter.drive import apply_drives
 from asset_converter.frontends.actuation import load_actuation
 from asset_converter.frontends.sensors import load_sensors
+from asset_converter.loss_report import LossReport
 from asset_converter.preflight import check_urdf
 from asset_converter.sensors.apply import apply_sensors
 from asset_converter.world_link import apply_world_link_rule
@@ -105,6 +106,8 @@ def convert_urdf(
     contact: str | Path | None = None,
     actuation: str | Path | None = None,
     sensors: str | Path | None = None,
+    *,
+    strict: bool = False,
 ) -> Path:
     """Convert a URDF and post-process it. Returns the root usda path.
 
@@ -117,6 +120,9 @@ def convert_urdf(
 
     ``sensors`` is an optional config/sensors.toml; its sensors are authored
     under their links (SensorsError, before any output, if the file is bad).
+
+    With ``strict=True``, any reported conversion loss raises ConvertError
+    before the staged output is published.
 
     Any failure leaves ``out_dir`` as it was: the work happens in a staging
     dir that is published only when every step succeeded. Files already in
@@ -143,14 +149,20 @@ def convert_urdf(
         umask = os.umask(0)
         os.umask(umask)
         stage.chmod(0o777 & ~umask)
-        rel = _convert_into(urdf, stage, packages, contact, drives, sensor_list)
+        report = LossReport(target="isaac")
+        rel = _convert_into(urdf, stage, packages, contact, drives, sensor_list, report)
+        loss_count = report.emit()
+        if strict and loss_count:
+            raise ConvertError(f"strict conversion failed (reported losses: {loss_count})")
         _publish(stage, out)
     finally:
         shutil.rmtree(stage, ignore_errors=True)
     return out / rel
 
 
-def _convert_into(urdf, stage, packages, contact, drives, sensor_list) -> Path:
+def _convert_into(
+    urdf, stage, packages, contact, drives, sensor_list, report: LossReport,
+) -> Path:
     """Convert and post-process inside ``stage``; returns the usda path
     relative to it."""
     converter = Converter(ros_packages=_ros_packages(packages, urdf.parent))

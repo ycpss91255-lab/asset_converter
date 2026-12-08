@@ -1,11 +1,13 @@
 import math
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 from pxr import Usd, UsdPhysics
 
 from asset_converter.cli import main
+from asset_converter.convert import ConvertError, convert_urdf
 
 _INERTIAL = (
     '<inertial><mass value="1"/>'
@@ -33,6 +35,76 @@ def test_model_isaac_success(urdf, tmp_path, capsys):
     assert main(["model", str(urdf), "--target", "isaac", "-o", str(out)]) == 0
     assert (out / "r.usda").is_file()
     assert str(out / "r.usda") in capsys.readouterr().out
+
+
+@pytest.fixture
+def fake_loss_backend(monkeypatch):
+    def install(status):
+        def write_model(urdf, stage, packages, contact, drives, sensor_list, report):
+            (stage / "r.usda").write_bytes(b"staged model\n")
+            report.register(kind="joint", name="rj", field="velocity", value=1,
+                            status=status, reason="test loss")
+            return Path("r.usda")
+
+        monkeypatch.setattr("asset_converter.convert._convert_into", write_model)
+
+    return install
+
+
+def test_model_reports_loss_and_publishes(urdf, tmp_path, fake_loss_backend, capsys):
+    fake_loss_backend("approximated")
+    out = tmp_path / "out"
+    assert main(["model", str(urdf), "--target", "isaac", "-o", str(out)]) == 0
+    captured = capsys.readouterr()
+    assert captured.err == (
+        "conversion-loss: target=isaac status=approximated "
+        "field=joint/rj.velocity value=1 reason=test loss\n"
+    )
+    assert captured.out == f"{out / 'r.usda'}\n"
+    assert list(out.iterdir()) == [out / "r.usda"]
+    assert (out / "r.usda").read_bytes() == b"staged model\n"
+
+
+@pytest.mark.parametrize("status", ["unsupported", "approximated"])
+def test_model_strict_loss_discards_stage(urdf, tmp_path, fake_loss_backend,
+                                          status, capsys):
+    fake_loss_backend(status)
+    out = tmp_path / "out"
+    rc = main(["model", str(urdf), "--target", "isaac", "--strict", "-o", str(out)])
+    assert rc == 1
+    captured = capsys.readouterr()
+    assert (
+        f"conversion-loss: target=isaac status={status} "
+        "field=joint/rj.velocity value=1 reason=test loss"
+    ) in captured.err.splitlines()
+    assert captured.out == ""
+    assert list(tmp_path.iterdir()) == [urdf]
+
+
+def test_strict_loss_raises_convert_error_and_preserves_output(urdf, tmp_path,
+                                                               fake_loss_backend):
+    fake_loss_backend("unsupported")
+    out = tmp_path / "out"
+    out.mkdir()
+    model = out / "r.usda"
+    model.write_bytes(b"original model\n")
+    with pytest.raises(ConvertError):
+        convert_urdf(urdf, out, strict=True)
+    assert set(tmp_path.rglob("*")) == {urdf, out, model}
+    assert model.read_bytes() == b"original model\n"
+
+
+def test_model_strict_without_losses_preserves_isaac_bytes(urdf, tmp_path, capsys):
+    def convert_and_read(out, *flags):
+        rc = main(["model", str(urdf), "--target", "isaac", "-o", str(out), *flags])
+        captured = capsys.readouterr()
+        assert rc == 0, captured.err
+        assert "conversion-loss:" not in captured.err
+        assert (out / "r.usda").is_file()
+        return {p.relative_to(out): p.read_bytes() for p in out.rglob("*") if p.is_file()}
+
+    default = convert_and_read(tmp_path / "default")
+    assert convert_and_read(tmp_path / "strict", "--strict") == default
 
 
 def test_model_with_actuation_toml(urdf, tmp_path):
