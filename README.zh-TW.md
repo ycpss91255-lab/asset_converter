@@ -56,11 +56,30 @@ name = "white"
 bindings = [{ link = "deck", material = "enamel" }]
 ```
 
+## Gazebo 感測器
+
+使用 `--sensors` 時，每個感測器都掛在指定的 URDF link 座標系上。world 載入對應的感測器系統後，資料會發布到 `<模型名稱>/<感測器名稱>`。若光達水平掃描有 `N` 個取樣點，角度跨度與整圈的差小於一步（`2π/N`），最後一點的角度為 `min_angle + 2π - 2π/N`。部分掃描保留設定的兩個端點。
+
 ## Isaac Sim 的已知限制
 
 在 PhysX 6.2 中，若 `Cube` 地面的半厚度為 0.025–0.1 m，且寬度至少為 40 m，`UsdGeom.Cylinder` 碰撞體就不會與地面產生接觸。使用這種碰撞體的車輪可能空轉，機器人無法前進。PhysX 內部的根本原因尚未確認。
 
 建議地面使用 `UsdGeom.Plane`、零厚度的 `UsdGeom.Mesh` 平面，或半厚度至少為 0.25 m 的 `Cube`。若場景只能使用薄 `Cube` 地面，請啟用執行階段設定 `/physics/collisionApproximateCylinders=true`。
+
+## Isaac USD 輸出結構
+
+請開啟 `OUT/<機器人名稱>.usda`，搬移時一併保留同層的 `Payload/` 目錄。根圖層透過 payload 載入 `Payload/Contents.usda`，沿用 urdf-usd-converter 0.4.0 的原生分層。[結構決議與輸出範例](https://github.com/ycpss91255-lab/asset_converter/issues/80#issuecomment-7526724900)
+
+| `Payload/` 內的檔案 | 內容 |
+| --- | --- |
+| `Contents.usda` | 組合物理、幾何及模型使用的材質圖層。 |
+| `Geometry.usda` | 按連桿階層放置視覺與碰撞幾何。 |
+| `GeometryLibrary.usdc` | 儲存幾何圖層可重複引用的網格資料。 |
+| `Materials.usda` | 引用材質定義，並將材質綁定到視覺幾何。 |
+| `MaterialsLibrary.usdc` | 儲存可重複引用的材質與著色器定義。 |
+| `Physics.usda` | 定義剛體、質量與慣性、關節、關節系統根節點及碰撞 API。USD Physics 與 Newton 的屬性寫在同一層。 |
+
+模型用到的網格與材質決定會產生哪些共用圖層。只使用基本幾何形狀時，`Payload/` 內可能只有組合、幾何與物理圖層。
 
 ## 網格格式與顏色
 

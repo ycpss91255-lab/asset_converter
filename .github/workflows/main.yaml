@@ -36,7 +36,7 @@ jobs:
     with:
       archive_name_prefix: asset_converter
 
-  # merge queue 唯一的必要 check：只有 call-docker-build 成功才算通過。
+  # merge queue 唯一的必要 check：建置與 Git 追蹤檔案檢查都必須通過。
   # 之後新增必要 job 時加進 needs，ruleset 不必改。
   ci-rollup:
     name: ci-rollup
@@ -56,5 +56,14 @@ jobs:
           bad="$(echo "${NEEDS}" | jq -r '[to_entries[] | select(.value.result != "success") | .key] | join(", ")')"
           if [ -n "${bad}" ]; then
             echo "::error::未成功的 job：${bad}"
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+      - name: 確認 Git 未追蹤 Python 快取檔
+        run: |
+          tracked_cache=$(git ls-files -- '*__pycache__*' '*.pyc')
+          if [ -n "$tracked_cache" ]; then
+            echo "::error::Git 仍在追蹤下列 Python 快取檔"
+            printf '%s\n' "$tracked_cache"
             exit 1
           fi

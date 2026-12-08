@@ -4,6 +4,10 @@ from asset_converter.preflight import PreflightError, check_urdf
 
 OBJ = "o t\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n"
 STL = "solid t\nendsolid t\n"
+INERTIAL = (
+    '<inertial><mass value="{mass}"/>'
+    '<inertia ixx="1" ixy="0" ixz="0" iyy="1" iyz="0" izz="1"/></inertial>'
+)
 
 
 def _urdf(tmp_path, *filenames, name="r.urdf"):
@@ -114,11 +118,24 @@ def test_lists_all_problems(tmp_path):
 def test_collision_meshes_checked(tmp_path):
     p = tmp_path / "r.urdf"
     p.write_text(
-        '<robot name="r"><link name="a"><collision><geometry>'
+        f'<robot name="r"><link name="a">{INERTIAL.format(mass=1)}<collision><geometry>'
         '<mesh filename="c.stl"/></geometry></collision></link></robot>'
     )
     probs = _problems(p)
     assert "c.stl" in probs[0]
+
+
+@pytest.mark.parametrize("inertial", ["", INERTIAL.format(mass=0)],
+                         ids=["missing-inertial", "zero-mass"])
+def test_isaac_rejects_collision_link_without_positive_mass(tmp_path, inertial):
+    urdf = tmp_path / "r.urdf"
+    urdf.write_text(
+        f'<robot name="r"><link name="drive_hub">{inertial}'
+        '<collision><geometry><box size="1 1 1"/></geometry></collision>'
+        '</link></robot>'
+    )
+    with pytest.raises(PreflightError, match="drive_hub"):
+        check_urdf(urdf, target="isaac")
 
 
 def test_unparsable_urdf(tmp_path):
