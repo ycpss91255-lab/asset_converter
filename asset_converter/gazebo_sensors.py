@@ -53,7 +53,8 @@ def horizontal_scan_max_angle(minimum: float, maximum: float, samples: int) -> f
 def _write_lidar(element: ET.Element, sensor: Sensor) -> None:
     spec = sensor.spec
     lidar = ET.SubElement(element, "lidar")
-    horizontal = ET.SubElement(ET.SubElement(lidar, "scan"), "horizontal")
+    scan = ET.SubElement(lidar, "scan")
+    horizontal = ET.SubElement(scan, "horizontal")
     samples = spec["samples"]
     minimum = spec["min_angle_rad"]
     maximum = horizontal_scan_max_angle(minimum, spec["max_angle_rad"], samples)
@@ -61,6 +62,11 @@ def _write_lidar(element: ET.Element, sensor: Sensor) -> None:
     ET.SubElement(horizontal, "resolution").text = "1"
     ET.SubElement(horizontal, "min_angle").text = str(minimum)
     ET.SubElement(horizontal, "max_angle").text = str(maximum)
+    if sensor.type == "3d_lidar":
+        vertical = ET.SubElement(scan, "vertical")
+        ET.SubElement(vertical, "samples").text = str(spec["channels"])
+        ET.SubElement(vertical, "min_angle").text = str(spec["vertical_min_angle_rad"])
+        ET.SubElement(vertical, "max_angle").text = str(spec["vertical_max_angle_rad"])
     distance = ET.SubElement(lidar, "range")
     ET.SubElement(distance, "min").text = str(spec["range_min_m"])
     ET.SubElement(distance, "max").text = str(spec["range_max_m"])
@@ -83,13 +89,14 @@ def write_sensors(model: ET.Element, sensors: tuple[Sensor, ...], report: LossRe
             _write_lidar(element, sensor)
         elif kind in ("camera", "depth_camera"):
             camera = ET.SubElement(element, "camera")
+            ET.SubElement(camera, "horizontal_fov").text = str(sensor.spec["horizontal_fov_rad"])
             image = ET.SubElement(camera, "image")
             ET.SubElement(image, "width").text = str(sensor.spec["width_px"])
             ET.SubElement(image, "height").text = str(sensor.spec["height_px"])
+            clip = ET.SubElement(camera, "clip")
+            ET.SubElement(clip, "near").text = str(sensor.spec["clip_near_m"])
+            ET.SubElement(clip, "far").text = str(sensor.spec["clip_far_m"])
             if kind == "depth_camera":
-                clip = ET.SubElement(camera, "clip")
-                ET.SubElement(clip, "near").text = str(sensor.spec["clip_near_m"])
-                ET.SubElement(clip, "far").text = str(sensor.spec["clip_far_m"])
                 for field in ("depth_min_m", "depth_max_m"):
                     report.register(
                         kind="sensor", name=sensor.name, field=field, value=sensor.spec[field],

@@ -1,14 +1,18 @@
 import math
 import shutil
+import subprocess
 import tomllib
 import xml.etree.ElementTree as ET
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from asset_converter.convert import ConvertError, convert_model
-from asset_converter.gazebo_sensors import preserve_sensor_mounts
+from asset_converter.frontends.sensors import load_sensors
+from asset_converter.gazebo_sensors import preserve_sensor_mounts, write_sensors
 from asset_converter.ir.model import Sensor
+from asset_converter.loss_report import LossReport
 
 
 SENSORS = Path(__file__).resolve().parents[1] / "fixtures" / "gazebo" / "sensors.toml"
@@ -67,6 +71,49 @@ def test_model_writes_each_sensor_in_its_urdf_link_frame(sensor_arm, tmp_path):
             pose.get("relative_to", link) in ("", link)
             and [float(v) for v in pose.text.split()] == pytest.approx([0] * 6, abs=1e-9)
         ), name
+
+
+@REQUIRES_GZ
+@pytest.mark.parametrize(("kind", "path", "field"), [
+    ("camera", "camera/horizontal_fov", "horizontal_fov_rad"),
+    ("camera", "camera/clip/near", "clip_near_m"),
+    ("camera", "camera/clip/far", "clip_far_m"),
+    ("depth_camera", "camera/horizontal_fov", "horizontal_fov_rad"),
+    ("depth_camera", "camera/clip/near", "clip_near_m"),
+    ("depth_camera", "camera/clip/far", "clip_far_m"),
+    ("3d_lidar", "lidar/scan/vertical/samples", "channels"),
+    ("3d_lidar", "lidar/scan/vertical/min_angle", "vertical_min_angle_rad"),
+    ("3d_lidar", "lidar/scan/vertical/max_angle", "vertical_max_angle_rad"),
+    ("3d_lidar", "lidar/range/min", "range_min_m"),
+    ("3d_lidar", "lidar/range/max", "range_max_m"),
+])
+def test_sensor_field_survives_gz_sdf_print(sensor_arm, tmp_path, kind, path, field):
+    with SENSORS.open("rb") as stream:
+        entry, = [s for s in tomllib.load(stream)["sensor"] if s["type"] == kind]
+    product = convert_model("gazebo", sensor_arm, tmp_path / "out", sensors=SENSORS)
+    printed = subprocess.run(
+        ["gz", "sdf", "-p", product], check=True, capture_output=True, timeout=30,
+    )
+    element = f"model/link[@name='{entry['link']}']/sensor[@name='{entry['name']}']/{path}"
+    for root in (ET.parse(product).getroot(), ET.fromstring(printed.stdout)):
+        value = root.findtext(element)
+        assert value is not None, element
+        assert float(value) == pytest.approx(entry[field]), element
+
+
+def test_single_channel_lidar_preserves_vertical_endpoints():
+    # With one sample, the horizontal wrap rule would collapse any positive
+    # span to its minimum. The vertical scan must keep both configured bounds.
+    lidar, = [sensor for sensor in load_sensors(SENSORS) if sensor.type == "3d_lidar"]
+    lidar = replace(lidar, spec={**lidar.spec, "channels": 1}, extras=dict(lidar.extras))
+    model = ET.Element("model", name="arm")
+    link = ET.SubElement(model, "link", name=lidar.link)
+    write_sensors(model, (lidar,), LossReport("gazebo"))
+
+    vertical = link.find("sensor/lidar/scan/vertical")
+    assert vertical is not None
+    assert float(vertical.findtext("min_angle")) == lidar.spec["vertical_min_angle_rad"]
+    assert float(vertical.findtext("max_angle")) == lidar.spec["vertical_max_angle_rad"]
 
 
 def test_preserve_mount_keeps_same_named_link_and_joint_extensions_distinct(gazebo_model):
