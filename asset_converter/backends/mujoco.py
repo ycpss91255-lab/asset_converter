@@ -222,7 +222,7 @@ def _serialize_model(
 
 def _write_model(
     robot: ET.Element, stage: Path, filename: str, drives: Mapping[str, Drive],
-    contact: str | Path | None,
+    contact: str | Path | None, sensors: tuple[Sensor, ...],
 ) -> None:
     extension = robot.find("mujoco")
     if extension is None:
@@ -235,6 +235,13 @@ def _write_model(
     # Validate raw effort before the URDF importer can reject it without the joint name.
     actuator_elements = _actuator_elements(robot, drives)
     spec = _import_with_base_rule(robot, compiler)
+    for sensor in sensors:
+        if sensor.type == "imu":
+            site = spec.body(sensor.link).add_site(name=sensor.name)
+            for suffix, kind in (("accelerometer", mujoco.mjtSensor.mjSENS_ACCELEROMETER),
+                                 ("gyro", mujoco.mjtSensor.mjSENS_GYRO)):
+                spec.add_sensor(name=f"{sensor.name}_{suffix}", type=kind,
+                                objtype=mujoco.mjtObj.mjOBJ_SITE, objname=site.name)
     model = _serialize_model(spec, actuator_elements, contact)
     _apply_joint_properties(model, robot, drives)
     # The MJCF writer rounds to six significant digits. Keep the imported
@@ -329,7 +336,7 @@ def convert_urdf(
         stage.mkdir()
         _stage_meshes(robot, urdf.parent, packages or {}, stage / "meshes")
         try:
-            _write_model(robot, stage, filename, drives, contact)
+            _write_model(robot, stage, filename, drives, contact, sensor_list)
         except ConvertError:
             raise
         except (mujoco.FatalError, ValueError) as e:

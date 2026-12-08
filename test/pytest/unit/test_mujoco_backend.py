@@ -93,7 +93,12 @@ def test_cli_preserves_fixed_links_and_visuals(tmp_path, load_mjcf, count):
     marker = model.body("marker")
     assert marker.geomnum[0] == 1
     assert model.geom_type[marker.geomadr[0]] == mujoco.mjtGeom.mjGEOM_SPHERE
-    assert count(model, "actuator") == count(model, "sensor") == 0
+    assert count(model, "actuator") == 0  # effort is applied directly to the joint
+    assert count(model, "sensor") == 2
+    site = model.site("imu")
+    assert model.site_bodyid[site.id] == marker.id
+    for kind in ("accelerometer", "gyro"):
+        assert model.sensor_objid[model.sensor(f"imu_{kind}").id] == site.id
     collision = model.body("forearm").geomadr[0]
     assert model.geom_friction[collision] == pytest.approx((0.42, 0.005, 0.0001))
 
