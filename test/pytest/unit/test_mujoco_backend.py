@@ -5,7 +5,9 @@ import xml.etree.ElementTree as ET
 import mujoco
 import pytest
 
+from asset_converter.backends.mujoco import convert_urdf
 from asset_converter.cli import main
+from asset_converter.convert import ConvertError
 
 
 _ROBOT = """<robot name="arm">
@@ -21,6 +23,9 @@ _ROBOT = """<robot name="arm">
     <collision><geometry><box size="0.1 0.2 0.3"/></geometry></collision>
   </link>
   <link name="marker">
+    <inertial><mass value="1"/>
+      <inertia ixx="0.01" iyy="0.01" izz="0.01" ixy="0" ixz="0" iyz="0"/>
+    </inertial>
     <visual><geometry><sphere radius="0.02"/></geometry></visual>
   </link>
   <joint name="elbow" type="revolute">
@@ -118,6 +123,41 @@ def test_world_link_selects_base_joint_and_preserves_mass(tmp_path, load_mjcf, a
                         for mass in robot.findall("link/inertial/mass"))
     assert model.body_mass.sum() == pytest.approx(expected_mass, rel=0, abs=1e-9)
     assert model.body("forearm").inertia == pytest.approx([0.1, 0.1, 0.1])
+
+
+@pytest.mark.parametrize("name", ["base", "forearm", "marker"])
+def test_moving_link_requires_inertial_before_import(tmp_path, monkeypatch, name):
+    robot = ET.fromstring(_ROBOT)
+    if name != "base":
+        _anchor_to_world(robot)
+    link = robot.find(f"link[@name='{name}']")
+    link.remove(link.find("inertial"))
+    urdf = tmp_path / "arm.urdf"
+    ET.ElementTree(robot).write(urdf)
+
+    def unexpected_import(*args, **kwargs):
+        pytest.fail("Missing inertial must be reported before URDF import")
+
+    monkeypatch.setattr(mujoco.MjSpec, "from_string", staticmethod(unexpected_import))
+    with pytest.raises(ConvertError, match=f"moving link '{name}' is missing <inertial>"):
+        convert_urdf(urdf, tmp_path / "out")
+
+
+def test_world_welded_links_can_omit_inertial(tmp_path, load_mjcf):
+    robot = ET.fromstring(_ROBOT)
+    _anchor_to_world(robot)
+    base = robot.find("link[@name='base']")
+    base.remove(base.find("inertial"))
+    # Reattach the marker to the fixed base to give it a two-joint path to world.
+    robot.find("joint[@name='mount']/parent").set("link", "base")
+    marker = robot.find("link[@name='marker']")
+    marker.remove(marker.find("inertial"))
+    urdf = tmp_path / "arm.urdf"
+    ET.ElementTree(robot).write(urdf)
+
+    model = load_mjcf(convert_urdf(urdf, tmp_path / "out"))
+    for name in ("base", "marker"):
+        assert model.body_mass[model.body(name).id] == 0
 
 
 @pytest.mark.parametrize("element", ["inertial", "visual", "collision"])

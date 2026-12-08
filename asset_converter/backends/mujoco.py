@@ -14,11 +14,12 @@ from typing import Mapping
 import mujoco
 
 from asset_converter.contact import load_contact
+from asset_converter.convert import ConvertError
 from asset_converter.frontends.actuation import load_actuation
 from asset_converter.frontends.sensors import load_sensors
 from asset_converter.ir.model import Drive
 from asset_converter.preflight import PreflightError, check_urdf, resolve_mesh_uri
-from asset_converter.world_link import urdf_has_world_link
+from asset_converter.world_link import WORLD_LINK_NAME, urdf_has_world_link
 
 
 def _stage_meshes(
@@ -40,8 +41,31 @@ def _stage_meshes(
         mesh.set("filename", names[path])
 
 
+def _check_moving_inertials(robot: ET.Element, anchored: bool) -> None:
+    welded = set()
+    if anchored:
+        fixed_children = {}
+        for joint in robot.findall("joint[@type='fixed']"):
+            parent = joint.find("parent")
+            child = joint.find("child")
+            if parent is not None and child is not None:
+                fixed_children.setdefault(parent.get("link"), []).append(child.get("link"))
+        pending = [WORLD_LINK_NAME]
+        while pending:
+            name = pending.pop()
+            if name not in welded:
+                welded.add(name)
+                pending.extend(fixed_children.get(name, ()))
+
+    for link in robot.findall("link"):
+        name = link.get("name")
+        if name not in welded and link.find("inertial") is None:
+            raise ConvertError(f"moving link '{name}' is missing <inertial>")
+
+
 def _import_with_base_rule(robot: ET.Element, compiler: ET.Element) -> mujoco.MjSpec:
     anchored = urdf_has_world_link(robot)
+    _check_moving_inertials(robot, anchored)
     # Use only URDF inertials, including on links welded to another body.
     compiler.attrib.update(balanceinertia="false", boundmass="0", boundinertia="0",
                            inertiafromgeom="false", settotalmass="-1")
@@ -173,6 +197,8 @@ def convert_urdf(
         _stage_meshes(robot, urdf.parent, packages or {}, stage / "meshes")
         try:
             _write_model(robot, stage, filename, drives)
+        except ConvertError:
+            raise
         except (mujoco.FatalError, ValueError) as e:
             raise ValueError(f"cannot convert {urdf}: {e}") from e
         _publish(stage, out, filename)
