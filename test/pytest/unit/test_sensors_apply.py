@@ -148,11 +148,26 @@ def test_failure_in_a_later_sensor_leaves_files_untouched(usd):
     assert _bytes(usd) == before
 
 
-def test_partial_sweep_lidar_is_reported_with_the_sensor_name(usd):
-    spec = dict(_L2_SPEC, min_angle_rad=-math.radians(135),
+def test_partial_sweep_2d_lidar_is_saved_in_the_link_frame(usd):
+    spec = dict(_L2_SPEC, samples=5, min_angle_rad=math.radians(-30),
+                max_angle_rad=math.radians(90))
+    path, = apply_sensors(usd, [Sensor("scan", "2d_lidar", "base_link", 20, spec=spec)])
+    stage = Usd.Stage.Open(str(usd))
+    scan = stage.GetPrimAtPath(path)
+    assert scan.GetParent() == _link(stage, "base_link")
+    core = "omni:sensor:Core:"
+    assert scan.GetAttribute(core + "scanType").Get() == "SOLID_STATE"
+    assert scan.GetAttribute(core + "scanRateBaseHz").Get() == 20
+    assert scan.GetAttribute(core + "patternFiringRateHz").Get() == 20
+    angles = scan.GetAttribute(core + "emitterState:s001:azimuthDeg").Get()
+    assert list(angles) == pytest.approx([30, 0, -30, -60, -90])
+
+
+def test_partial_sweep_3d_lidar_is_reported_with_the_sensor_name(usd):
+    spec = dict(_L3_SPEC, min_angle_rad=-math.radians(135),
                 max_angle_rad=math.radians(135))
     with pytest.raises(SensorsError, match=r"sensor 'scan'.*360.*270"):
-        apply_sensors(usd, [Sensor("scan", "2d_lidar", "base_link", 10, spec=spec)])
+        apply_sensors(usd, [Sensor("scan", "3d_lidar", "base_link", 10, spec=spec)])
 
 
 @pytest.mark.parametrize("typ,extra", [

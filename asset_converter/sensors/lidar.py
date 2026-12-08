@@ -8,15 +8,15 @@ measured to work in Isaac Sim (issue #22):
   Without it Isaac falls back to its default 32-elevation lidar and ignores
   every attribute written here.
 * the four ``emitterState:s001:*`` arrays (equal length); without them no data.
-* ``patternFiringRateHz = samples * scanRateBaseHz`` decides samples per
+* For rotary scans, ``patternFiringRateHz = samples * scanRateBaseHz`` decides samples per
   revolution **per channel** (every emitter fires on each pattern fire, so a
   3D lidar's total is ``samples * channels``, #98). ``reportRateBaseHz`` is not in the
   official schema and is not written (#118).
 * ``tickRate`` is float, ``fireTimeNs``/``channelId`` are ``uint[]``,
-  ``channelId`` counts from 1, ``azimuthDeg`` is 0 and ``accumulateOutputs``
+  ``channelId`` counts from 1 and ``accumulateOutputs``
   is true, matching the working reference prim (#116).
-* ``fireTimeNs`` is all 0: every emitter fires at the same instant (Isaac
-  measurement, #50/#98).
+* Rotary emitters have zero azimuth and fire together (#50/#98). Partial 2D
+  scans use a solid-state emitter table that fires once per scan (#108).
 
 ``_author_lidar`` takes explicit emitters and is shared by the 2D and 3D
 entry points;
@@ -31,7 +31,7 @@ _NS = "omni:sensor:Core:"
 _EMITTER = _NS + "emitterState:s001:"
 _API = "OmniSensorGenericLidarCoreAPI"
 _ARRAYS = ("azimuthDeg", "elevationDeg", "channelId", "fireTimeNs")
-_TICK_RATE_HZ = 10.0
+_ROTARY_TICK_RATE_HZ = 10.0
 
 
 class LidarError(ValueError):
@@ -52,25 +52,18 @@ def _pos_int(value, name):
     return int(value)
 
 
-def _check_full_turn(min_angle_deg, max_angle_deg, samples):
-    """Accept a horizontal span within one sample step (360 / samples deg) of
-    360 as a full turn (Gazebo's +-pi / +-3.14 idiom, #104); reject the rest."""
-    span = max_angle_deg - min_angle_deg
-    if abs(span - 360) >= 360 / samples:
-        raise LidarError(
-            f"rotary lidar sweeps a full turn; angle span must be 360 deg "
-            f"(within one sample step, {360 / samples:g} deg), got {span:g} deg "
-            f"({min_angle_deg:g}..{max_angle_deg:g}); partial sweeps are not "
-            f"supported yet")
+def _is_full_turn(span, samples):
+    """Allow less than one sample step of error (Gazebo's +-3.14 idiom, #104)."""
+    return abs(span - 360) < 360 / samples
 
 
-def _author_lidar(stage, path, *, azimuths_deg, elevations_deg, scan_rate_hz,
-                  firing_rate_hz, range_min_m, range_max_m, num_channels,
+def _author_lidar(stage, path, *, scan_type, azimuths_deg, elevations_deg,
+                  fire_ns, scan_rate_hz, firing_rate_hz, range_min_m, range_max_m,
                   translation=(0.0, 0.0, 0.0), rpy_deg=(0.0, 0.0, 0.0)):
     """Shared writer: one emitter per (azimuth, elevation) pair (a 3D
     variant passes several elevations)."""
     n = len(azimuths_deg)
-    if n == 0 or n != len(elevations_deg):
+    if n == 0 or n != len(elevations_deg) or n != len(fire_ns):
         raise LidarError("emitter arrays must be non-empty and equal length")
     sdf_path = Sdf.Path(path)
     parent = stage.GetPrimAtPath(sdf_path.GetParentPath())
@@ -86,19 +79,25 @@ def _author_lidar(stage, path, *, azimuths_deg, elevations_deg, scan_rate_hz,
     def attr(name, typ, value):
         prim.CreateAttribute(name, typ).Set(value)
 
-    attr(_NS + "scanType", Sdf.ValueTypeNames.Token, "ROTARY")
+    attr(_NS + "scanType", Sdf.ValueTypeNames.Token, scan_type)
     attr(_NS + "scanRateBaseHz", Sdf.ValueTypeNames.UInt, int(scan_rate_hz))
     attr(_NS + "patternFiringRateHz", Sdf.ValueTypeNames.UInt, int(firing_rate_hz))
     attr(_NS + "numberOfEmitters", Sdf.ValueTypeNames.UInt, n)
-    attr(_NS + "numberOfChannels", Sdf.ValueTypeNames.UInt, num_channels)
+    attr(_NS + "numberOfChannels", Sdf.ValueTypeNames.UInt, n)
     attr(_NS + "nearRangeM", Sdf.ValueTypeNames.Float, float(range_min_m))
     attr(_NS + "farRangeM", Sdf.ValueTypeNames.Float, float(range_max_m))
     attr(_NS + "accumulateOutputs", Sdf.ValueTypeNames.Bool, True)
-    attr("omni:sensor:tickRate", Sdf.ValueTypeNames.Float, _TICK_RATE_HZ)
+    tick_rate = _ROTARY_TICK_RATE_HZ
+    if scan_type == "SOLID_STATE":
+        tick_rate = float(scan_rate_hz)
+        attr(_NS + "numLines", Sdf.ValueTypeNames.UInt, 1)
+        attr(_NS + "numRaysPerLine", Sdf.ValueTypeNames.UIntArray, Vt.UIntArray([n]))
+        attr(_NS + "maxReturns", Sdf.ValueTypeNames.UInt, 1)
+        attr(_NS + "azimuthErrorStd", Sdf.ValueTypeNames.Float, 0.0)
+        attr(_NS + "elevationErrorStd", Sdf.ValueTypeNames.Float, 0.0)
+        attr(_EMITTER + "bank", Sdf.ValueTypeNames.UIntArray, Vt.UIntArray([0] * n))
+    attr("omni:sensor:tickRate", Sdf.ValueTypeNames.Float, tick_rate)
 
-    # All emitters fire together (fireTimeNs == 0): measured in Isaac Sim
-    # 6.2.0.1 on a 16-emitter lidar (#50/#98); 2D has one emitter -> [0].
-    fire_ns = [0] * n
     attr(_EMITTER + "azimuthDeg", Sdf.ValueTypeNames.FloatArray,
          Vt.FloatArray([float(a) for a in azimuths_deg]))
     attr(_EMITTER + "elevationDeg", Sdf.ValueTypeNames.FloatArray,
@@ -115,14 +114,8 @@ def author_lidar_2d(stage, path, *, samples, scan_rate_hz, min_angle_deg,
                     translation=(0.0, 0.0, 0.0), rpy_deg=(0.0, 0.0, 0.0)):
     """Author a 2D (single elevation 0) ``OmniLidar`` prim at ``path``.
 
-    Mirrors Isaac's rotary 2D lidar (RPLIDAR style): ONE emitter at elevation 0
-    that rotates; points per revolution = patternFiringRateHz / scanRateBaseHz.
-    The rotary pattern always sweeps a full turn, so the angle span must be
-    360 deg or within one sample step of it (360 / samples deg, e.g. +-3.14 rad)
-    and is written as 360 deg; partial sweeps are rejected rather than silently
-    ignored;
-    the emitter start azimuth is always written as 0 (a full turn is
-    start-independent, #116).
+    A full turn uses one rotating emitter at azimuth 0 (#116). A partial
+    sweep uses one solid-state emitter per sample, including both endpoints.
     """
     samples = _pos_int(samples, "samples")
     rate = _pos_int(scan_rate_hz, "scan_rate_hz")
@@ -133,12 +126,34 @@ def author_lidar_2d(stage, path, *, samples, scan_rate_hz, min_angle_deg,
         raise LidarError(f"range_min_m must be >= 0, got {range_min_m!r}")
     if range_max_m <= range_min_m:
         raise LidarError("range_max_m must be greater than range_min_m")
-    _check_full_turn(min_angle_deg, max_angle_deg, samples)
+    span = max_angle_deg - min_angle_deg
+    if _is_full_turn(span, samples):
+        scan_type = "ROTARY"
+        azimuths = [0.0]
+        fire_ns = [0]
+        firing_rate = samples * rate
+    elif 0 < span < 360:
+        scan_type = "SOLID_STATE"
+        # Core azimuth is clockwise while link-frame azimuth is counterclockwise.
+        step = span / max(samples - 1, 1)
+        azimuths = [-(min_angle_deg + i * step) for i in range(samples)]
+        # The TiM781 grid starts 45 degrees into the revolution (tick 135 of
+        # 1080, #108). Other grids start their clock at the first beam.
+        first_phase_deg = 0.0
+        if (samples == 811 and math.isclose(min_angle_deg, -45.0)
+                and math.isclose(max_angle_deg, 225.0)):
+            first_phase_deg = 45.0
+        fire_ns = [round((first_phase_deg + i * step) * 1_000_000_000 / (360 * rate))
+                   for i in range(samples)]
+        firing_rate = rate
+    else:
+        raise LidarError(f"invalid 2D lidar angle span {span:g} deg "
+                         f"({min_angle_deg:g}..{max_angle_deg:g})")
     return _author_lidar(
-        stage, path,
-        azimuths_deg=[0.0], elevations_deg=[0.0],
-        scan_rate_hz=rate, firing_rate_hz=samples * rate,
-        range_min_m=range_min_m, range_max_m=range_max_m, num_channels=1,
+        stage, path, scan_type=scan_type,
+        azimuths_deg=azimuths, elevations_deg=[0.0] * len(azimuths), fire_ns=fire_ns,
+        scan_rate_hz=rate, firing_rate_hz=firing_rate,
+        range_min_m=range_min_m, range_max_m=range_max_m,
         translation=translation, rpy_deg=rpy_deg)
 
 
@@ -170,7 +185,13 @@ def author_lidar_3d(stage, path, *, samples, scan_rate_hz, channels,
                  (vertical_max_angle_deg, "vertical_max_angle_deg"),
                  (range_min_m, "range_min_m"), (range_max_m, "range_max_m")):
         _finite(v, n)
-    _check_full_turn(min_angle_deg, max_angle_deg, samples)
+    span = max_angle_deg - min_angle_deg
+    if not _is_full_turn(span, samples):
+        raise LidarError(
+            f"rotary lidar sweeps a full turn; angle span must be 360 deg "
+            f"(within one sample step, {360 / samples:g} deg), got {span:g} deg "
+            f"({min_angle_deg:g}..{max_angle_deg:g}); partial sweeps are not "
+            f"supported yet")
     if not (-90 <= vertical_min_angle_deg < vertical_max_angle_deg <= 90):
         raise LidarError(
             "vertical angles must satisfy -90 <= min < max <= 90 deg, got "
@@ -182,11 +203,11 @@ def author_lidar_3d(stage, path, *, samples, scan_rate_hz, channels,
     step = (vertical_max_angle_deg - vertical_min_angle_deg) / (channels - 1)
     elevations = [vertical_min_angle_deg + i * step for i in range(channels)]
     return _author_lidar(
-        stage, path,
-        azimuths_deg=[0.0] * channels, elevations_deg=elevations,
+        stage, path, scan_type="ROTARY",
+        azimuths_deg=[0.0] * channels, elevations_deg=elevations, fire_ns=[0] * channels,
         scan_rate_hz=rate, firing_rate_hz=samples * rate,
         range_min_m=range_min_m, range_max_m=range_max_m,
-        num_channels=channels, translation=translation, rpy_deg=rpy_deg)
+        translation=translation, rpy_deg=rpy_deg)
 
 
 def lidar_elevation_count(prim, require_api=True):
