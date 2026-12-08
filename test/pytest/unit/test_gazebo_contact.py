@@ -1,13 +1,12 @@
-import shutil
+import math
 import xml.etree.ElementTree as ET
+from copy import deepcopy
 
 import pytest
 
+from asset_converter import gazebo
 from asset_converter.contact import ContactError
 from asset_converter.convert import convert_model
-
-
-pytestmark = pytest.mark.skipif(shutil.which("gz") is None, reason="gz is missing from PATH")
 
 
 def _contact(tmp_path, body):
@@ -75,6 +74,58 @@ def test_fixed_joint_collisions_use_source_link_friction(
     child, = [c for c in collisions if c.find("geometry/sphere") is not None]
     _assert_friction(parent, parent_mu)
     _assert_friction(child, child_mu)
+
+
+@pytest.mark.parametrize("second_link", [False, True], ids=["two-collisions", "two-reduced-links"])
+def test_reduced_friction_independent_of_radius(gazebo_model, tmp_path, monkeypatch, second_link):
+    tree = ET.parse(gazebo_model)
+    robot = tree.getroot()
+    robot.remove(tree.find("gazebo[@reference='mount_joint']"))
+    mount = tree.find("link[@name='mount']")
+    other = mount
+    overrides = '[[link]]\nlink = "mount"\nfriction = 0.25\n'
+    if second_link:
+        other = ET.SubElement(robot, "link", name="bracket")
+        other.append(deepcopy(mount.find("inertial")))
+        joint = ET.SubElement(robot, "joint", name="bracket_joint", type="fixed")
+        ET.SubElement(joint, "parent", link="forearm")
+        ET.SubElement(joint, "child", link="bracket")
+        overrides += '[[link]]\nlink = "bracket"\nfriction = 0.75\n'
+    # Both pads have the same geometry. Their positions identify them after reduction.
+    for x, link in enumerate((mount, other), start=1):
+        collision = ET.SubElement(link, "collision")
+        ET.SubElement(collision, "origin", xyz=f"{x} 0 0")
+        ET.SubElement(ET.SubElement(collision, "geometry"), "sphere", radius="0.15")
+    tree.write(gazebo_model)
+    contact = _contact(tmp_path, overrides)
+
+    # Exercise numerical round-off at the parser boundary on every parse,
+    # including any scratch URDF used to identify moved collisions.
+    run_gz = gazebo._gz_sdf
+
+    def rounded_radii(option, path):
+        result = run_gz(option, path)
+        if option != "-p":
+            return result
+        sdf = ET.fromstring(result)
+        for radius in sdf.findall(".//collision/geometry/sphere/radius"):
+            radius.text = str(math.nextafter(float(radius.text), math.inf))
+        return ET.tostring(sdf)
+
+    monkeypatch.setattr(gazebo, "_gz_sdf", rounded_radii)
+    product = convert_model("gazebo", gazebo_model, tmp_path / "out", contact=contact)
+    model = ET.parse(product).find("model")
+    assert model.find("link[@name='mount']") is None
+    assert model.find("link[@name='bracket']") is None
+    collisions = model.findall("link[@name='forearm']/collision")
+    assert len(collisions) == 3
+    parent, = [c for c in collisions if c.find("geometry/cylinder") is not None]
+    _assert_friction(parent, 1.0)
+    pads = {float(c.findtext("pose").split()[0]): c for c in collisions
+            if c.find("geometry/sphere") is not None}
+    assert pads.keys() == {1, 2}
+    _assert_friction(pads[1], 0.25)
+    _assert_friction(pads[2], 0.75 if second_link else 0.25)
 
 
 @pytest.mark.parametrize(("name", "diagnostic"), [

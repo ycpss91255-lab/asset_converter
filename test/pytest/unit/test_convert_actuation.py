@@ -48,8 +48,8 @@ kv_Nms_rad = 3
 """
 
 
-def _write(tmp_path, toml=_TOML, name="actuation.toml"):
-    (tmp_path / "r.urdf").write_text(_URDF)
+def _write(tmp_path, toml=_TOML, name="actuation.toml", *, urdf_xml=_URDF):
+    (tmp_path / "r.urdf").write_text(urdf_xml)
     p = tmp_path / name
     p.write_text(textwrap.dedent(toml))
     return tmp_path / "r.urdf", p
@@ -119,6 +119,60 @@ def test_isaac_writes_armature_on_configured_joints(tmp_path, capsys):
     unconfigured = joints["free"].GetAttribute("physxJoint:armature")
     assert not (unconfigured and unconfigured.HasAuthoredValueOpinion())
     assert "conversion-loss:" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("free_config", [
+    pytest.param('mode = "effort"', id="driven-without-toml-limit"),
+    pytest.param('mode = "passive"\n[joint.extras]\nvelocity_limit_rad_s = 4.0',
+                 id="passive-with-toml-limit"),
+])
+def test_isaac_writes_max_joint_velocity_from_actuation(tmp_path, free_config):
+    # URDF velocity is 1 on every movable joint, distinct from each TOML cap.
+    wheel = f"""
+      <link name="wheel">{_INERTIAL}</link>
+      <joint name="wheel_joint" type="continuous">
+        <parent link="base_link"/><child link="wheel"/><axis xyz="0 0 1"/>
+        <limit effort="10" velocity="1"/>
+      </joint>
+    """
+    urdf, toml = _write(tmp_path, """
+        schema_version = "1.0"
+        [[joint]]
+        joint = "rj"
+        mode = "position"
+        kp_Nm_rad = 100
+        kd_Nms_rad = 4
+        [joint.extras]
+        velocity_limit_rad_s = 12.5
+        [[joint]]
+        joint = "pj"
+        mode = "effort"
+        [joint.extras]
+        velocity_limit_m_s = 0.375
+        [[joint]]
+        joint = "wheel_joint"
+        mode = "velocity"
+        kv_Nms_rad = 3
+        [joint.extras]
+        velocity_limit_rad_s = 15.0
+        [[joint]]
+        joint = "free"
+    """ + free_config, urdf_xml=_URDF.replace("</robot>", wheel + "</robot>"))
+    stage = Usd.Stage.Open(str(convert_urdf(urdf, tmp_path / "out", actuation=toml)))
+    joints = {urdf_joint_name(p): p for p in stage.Traverse() if p.IsA(UsdPhysics.Joint)}
+    attr_name = "physxJoint:maxJointVelocity"
+    expected = {"rj": math.degrees(12.5), "pj": 0.375, "wheel_joint": math.degrees(15.0)}
+    for name, value in expected.items():
+        attr = joints[name].GetAttribute(attr_name)
+        assert attr and attr.HasAuthoredValueOpinion(), name
+        assert "PhysxJointAPI" in joints[name].GetMetadata("apiSchemas").GetAppliedItems()
+        assert not attr.IsCustom()
+        assert attr.GetTypeName() == Sdf.ValueTypeNames.Float
+        assert attr.Get() == pytest.approx(value)
+    assert "free" in joints
+    for name in joints.keys() - expected.keys():
+        attr = joints[name].GetAttribute(attr_name)
+        assert not (attr and attr.HasAuthoredValueOpinion()), name
 
 
 @pytest.mark.parametrize(

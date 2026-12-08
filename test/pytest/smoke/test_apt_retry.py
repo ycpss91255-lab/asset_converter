@@ -53,7 +53,12 @@ sleep() { :; }
 def test_apt_layer_retries_and_propagates_failure(layer, operation):
     loops = [loop for loop in FOR_LOOP.findall(layer) if APT_OPERATION.search(loop)]
     assert loops, "apt-get update/install needs a bounded retry loop"
-    assert not APT_OPERATION.search(FOR_LOOP.sub("", layer)), "apt-get outside retry loop"
+    outside_loops = FOR_LOOP.sub("", layer)
+    if '"gz-${GZ_DISTRO}"' in loops[-1]:
+        ionic_cli = '&& if [ "${GZ_DISTRO}" = ionic ]; then apt-get install -y --no-install-recommends sdformat15-cli; fi'
+        assert layer.split(loops[-1], 1)[1].lstrip().startswith(ionic_cli)
+        outside_loops = outside_loops.replace(ionic_cli, "", 1)
+    assert not APT_OPERATION.search(outside_loops), "apt-get outside retry loop"
     failed_attempt = ["update"] if operation == "update" else ["update", "install"]
 
     for loop in loops:

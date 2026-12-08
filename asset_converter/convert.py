@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import fcntl
+import json
 import math
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
 import xml.etree.ElementTree as ET
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from typing import Mapping
+from typing import Iterator, Mapping
 
 from asset_converter.contact import load_contact
 from asset_converter.frontends.actuation import load_actuation
@@ -53,19 +58,79 @@ def _publish(stage: Path, out: Path) -> None:
     """Move the finished staging tree to ``out``.
 
     A missing ``out`` is replaced by the stage in one rename. An existing
-    ``out`` keeps every file it has; only files of the same name are
-    overwritten.
+    ``out`` keeps unrelated entries. If a merge fails, restore overwritten
+    files and remove entries created by this publish.
     """
-    if not out.exists():
-        stage.replace(out)
+    with ExitStack() as cleanup:
+        # A failed publish must not undo another publisher's writes.
+        parent = os.open(out.parent, os.O_RDONLY | os.O_DIRECTORY)
+        cleanup.callback(os.close, parent)
+        fcntl.flock(parent, fcntl.LOCK_EX)
+        if not out.exists():
+            stage.replace(out)
+            return
+
+        with ExitStack() as rollback:
+            for src in sorted(stage.rglob("*")):
+                dst = out / src.relative_to(stage)
+                if src.is_dir():
+                    if not dst.is_dir():
+                        dst.mkdir()
+                        rollback.callback(dst.rmdir)
+                    continue
+                if dst.is_dir():
+                    raise IsADirectoryError(f"expected a file at {dst}")
+                if not os.path.lexists(dst):
+                    rollback.callback(dst.unlink, missing_ok=True)
+                    shutil.move(src, dst)
+                    continue
+
+                # Keep the old file readable until its replacement is ready,
+                # including when the output is on a separate mount.
+                tmp = Path(cleanup.enter_context(tempfile.TemporaryDirectory(dir=dst.parent)))
+                backup = tmp / "previous"
+                try:
+                    os.link(dst, backup, follow_symlinks=False)
+                except OSError:
+                    shutil.copy2(dst, backup, follow_symlinks=False)
+                incoming = tmp / "incoming"
+                shutil.move(src, incoming)
+                # A signal can interrupt us immediately after the rename.
+                rollback.callback(backup.replace, dst)
+                incoming.replace(dst)
+            rollback.pop_all()
+
+
+@contextmanager
+def _model_input(
+    source: Path, packages: Mapping[str, str | Path] | None, args: Mapping[str, str] | None,
+) -> Iterator[tuple[Path, Mapping[str, str | Path] | None]]:
+    if source.suffix.lower() != ".xacro":
+        yield source.resolve(), packages
         return
-    for src in sorted(stage.rglob("*")):
-        dst = out / src.relative_to(stage)
-        if src.is_dir():
-            dst.mkdir(parents=True, exist_ok=True)
-        else:
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(src), str(dst))
+
+    stem = source.stem.removesuffix(".urdf")
+    source = source.resolve()
+    roots = {name: str((source.parent / path).resolve()) for name, path in (packages or {}).items()}
+    with tempfile.TemporaryDirectory(prefix="asset_converter_xacro_") as tmp:
+        urdf = Path(tmp) / (stem + ".urdf")
+        # xacro's include stack, argument context and path resolver are process globals.
+        try:
+            result = subprocess.run(
+                [sys.executable, "-m", "asset_converter.frontends.xacro", str(source), str(urdf)],
+                input=json.dumps([roots, dict(args or {})]), text=True, stderr=subprocess.PIPE,
+            )
+        except OSError as exc:
+            raise ConvertError(f"cannot expand {source}: {exc}") from exc
+        if result.returncode:
+            reason = result.stderr.strip() or f"xacro worker exited {result.returncode}"
+            raise ConvertError(f"cannot expand {source}: {reason}")
+        if result.stderr:
+            sys.stderr.write(result.stderr)
+        try:
+            yield urdf, roots
+        except PreflightError as exc:
+            raise ConvertError(f"{source}: {exc}") from exc
 
 
 def convert_urdf(
@@ -76,10 +141,11 @@ def convert_urdf(
     actuation: str | Path | None = None,
     sensors: str | Path | None = None,
     *,
+    xacro_args: Mapping[str, str] | None = None,
     variants: str | Path | None = None,
     strict: bool = False,
 ) -> Path:
-    """Convert a URDF and post-process it. Returns the root usda path.
+    """Convert a URDF or xacro model and return the root usda path.
 
     ``contact`` is an optional config/contact.toml; every link with a
     collision gets a friction material (1.0 unless the file says otherwise).
@@ -102,7 +168,7 @@ def convert_urdf(
     """
     return convert_model(
         "isaac", urdf_path, out_dir, packages, contact, actuation, sensors,
-        variants=variants, strict=strict,
+        variants=variants, strict=strict, xacro_args=xacro_args,
     )
 
 
@@ -115,21 +181,32 @@ def convert_model(
     actuation: str | Path | None = None,
     sensors: str | Path | None = None,
     *,
+    xacro_args: Mapping[str, str] | None = None,
     variants: str | Path | None = None,
     strict: bool = False,
 ) -> Path:
     """Validate the inputs and publish the selected backend's staged model."""
     if variants is not None and target != "isaac":
         raise ConvertError("--variants requires --target isaac")
+    out = Path(out_dir).resolve()
+    with _model_input(Path(urdf_path), packages, xacro_args) as (urdf, package_roots):
+        return _convert_prepared_model(
+            target, urdf, out, package_roots, contact, actuation, sensors, variants, strict,
+        )
+
+
+def _convert_prepared_model(target, urdf, out, packages, contact, actuation, sensors,
+                            variants, strict) -> Path:
     if target == "isaac":
         from asset_converter.isaac import convert_into
     elif target == "gazebo":
         from asset_converter.gazebo import convert_into
+    elif target == "mujoco":
+        from asset_converter.backends.mujoco import convert_prepared_urdf
+        return convert_prepared_urdf(urdf, out, packages, contact, actuation, sensors, strict=strict)
     else:
         raise ConvertError(f"unknown conversion target: {target!r}")
 
-    urdf = Path(urdf_path).resolve()
-    out = Path(out_dir).resolve()
     try:
         robot = check_urdf(urdf, packages, target=target)
     except PreflightError as exc:

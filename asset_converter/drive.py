@@ -9,7 +9,7 @@ For every actuated joint in the converter output, apply ``DriveAPI``
 
 Units: probed against urdf-usd-converter 0.4.0, ``newton:damping`` is already
 in USD units (per degree for angular joints, i.e. URDF damping * pi/180), so
-values are copied verbatim and no unit conversion happens in this module.
+the URDF-derived values are copied verbatim.
 
 Skipped: fixed joints (incl. the synthetic ``root_joint``), joints of other
 types, and mimic joints (``newton:mimicJoint``), which must follow their
@@ -29,7 +29,7 @@ from typing import Literal, Mapping
 from pxr import Sdf, Tf, Usd, UsdPhysics
 
 from asset_converter.ir.model import Drive
-from asset_converter.ir.units import check_number, per_rad_to_per_deg
+from asset_converter.ir.units import check_number, per_rad_to_per_deg, rad_to_deg
 from asset_converter.usd_layers import defining_target
 
 DAMPING_ATTR = "newton:damping"
@@ -134,6 +134,15 @@ def params_from_ir(
     return DriveParams(max_force=max_force)
 
 
+def _write_physx_joint_float(prim: Usd.Prim, attr: str, value: float) -> Sdf.Layer:
+    target = defining_target(prim, DriveError)
+    with Usd.EditContext(prim.GetStage(), target):
+        # Author the schema token even when usd-core lacks PhysxSchema.
+        prim.AddAppliedSchema("PhysxJointAPI")
+        prim.CreateAttribute(attr, Sdf.ValueTypeNames.Float, custom=False).Set(value)
+    return target.GetLayer()
+
+
 def apply_drives(
     usd_path: str | Path,
     overrides: Mapping[str, DriveParams | Mapping[str, object]] | None = None,
@@ -181,16 +190,19 @@ def apply_drives(
             drive = actuation.get(name, Drive("passive"))
             if "armature_kgm2" in drive.extras:
                 value = check_number(drive.extras["armature_kgm2"], f"{name}.armature_kgm2")
-                target = defining_target(prim, DriveError)
-                with Usd.EditContext(stage, target):
-                    # Add the schema token to the listOp even when usd-core lacks PhysxSchema.
-                    prim.AddAppliedSchema("PhysxJointAPI")
-                    prim.CreateAttribute("physxJoint:armature", Sdf.ValueTypeNames.Float,
-                                         custom=False).Set(value)
-                layers.add(target.GetLayer())
-            params = params_from_ir(drive, drive_axis(prim), params.max_force)
+                layers.add(_write_physx_joint_float(prim, "physxJoint:armature", value))
+            axis = drive_axis(prim)
+            params = params_from_ir(drive, axis, params.max_force)
             if params is None:
                 continue
+            # Omit maxJointVelocity when TOML has no limit. URDF velocity is not a fallback.
+            key = "velocity_limit_rad_s" if axis == "angular" else "velocity_limit_m_s"
+            if key in drive.extras:
+                limit = check_number(drive.extras[key], f"{name}.{key}")
+                if limit < 0:
+                    raise DriveError(f"{name}.{key}: must be >= 0")
+                velocity = rad_to_deg(limit) if axis == "angular" else limit
+                layers.add(_write_physx_joint_float(prim, "physxJoint:maxJointVelocity", velocity))
         ov = overrides.get(name)
         if isinstance(ov, DriveParams):
             params = ov

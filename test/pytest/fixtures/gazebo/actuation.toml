@@ -1,0 +1,6 @@
+schema_version = "1.0"
+
+[[joint]]
+joint = "elbow"
+mode = "velocity"
+kv_Nms_rad = 2.75
