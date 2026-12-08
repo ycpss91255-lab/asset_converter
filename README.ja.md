@@ -43,6 +43,21 @@ PhysX 6.2 では、地面に使う `Cube` の厚さの半分が 0.025–0.1 m �
 
 地面には `UsdGeom.Plane`、厚さゼロの `UsdGeom.Mesh` 平面、または厚さの半分が 0.25 m 以上の `Cube` を使用してください。薄い `Cube` を地面に使う必要がある場合は、実行時設定 `/physics/collisionApproximateCylinders=true` を有効にしてください。
 
+## Isaac 向け USD の出力構成
+
+`OUT/<ロボット名>.usda` を開きます。移動するときは同じ階層の `Payload/` ディレクトリも一緒に移してください。ルートレイヤーは `Payload/Contents.usda` をペイロードとして読み込み、urdf-usd-converter 0.4.0 本来のレイヤー構成を使います。[構成の決定理由と出力例](https://github.com/ycpss91255-lab/asset_converter/issues/80#issuecomment-7526724900)
+
+| `Payload/` 内のファイル | 内容 |
+| --- | --- |
+| `Contents.usda` | 物理、ジオメトリ、モデルで使うマテリアルの各レイヤーを合成します。 |
+| `Geometry.usda` | リンク階層に沿って表示用と衝突判定用の形状を配置します。 |
+| `GeometryLibrary.usdc` | ジオメトリレイヤーが再利用するメッシュデータを格納します。 |
+| `Materials.usda` | マテリアル定義を参照し、表示用の形状に割り当てます。 |
+| `MaterialsLibrary.usdc` | 再利用可能なマテリアルとシェーダーの定義を格納します。 |
+| `Physics.usda` | 剛体、質量と慣性、ジョイント、アーティキュレーションルート、衝突 API を定義します。USD Physics と Newton の属性はこのレイヤーに格納されます。 |
+
+ライブラリの有無はモデルのメッシュとマテリアルによって決まります。基本形状のみの場合、`Payload/` の中身は合成、ジオメトリ、物理の各レイヤーだけになることがあります。
+
 ## メッシュ形式と色
 
 見た目の色を保持するには DAE（COLLADA）メッシュを使用してください。DAE マテリアルの diffuse 色は、バインドされた material として USD に保持され、`.dae` 参照（`package://` を含む）が STL にダウングレードされることはありません。STL には色がないため、色は USD 側で別途適用します。扱うのは diffuse 色のみ（PBR の roughness / metallic は対象外）で、コンバーターはリニア色空間で保存します。

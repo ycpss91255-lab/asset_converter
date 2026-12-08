@@ -102,7 +102,7 @@ def convert_model(
     urdf = Path(urdf_path).resolve()
     out = Path(out_dir).resolve()
     try:
-        check_urdf(urdf, packages)
+        check_urdf(urdf, packages, target=target)
     except PreflightError as exc:
         if target == "gazebo":
             raise ConvertError(str(exc)) from exc
