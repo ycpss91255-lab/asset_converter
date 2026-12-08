@@ -19,7 +19,7 @@ ycpss91255-lab/isaac @ c068e3a から抽出。センサー作成コード（Came
 URDF を階層化 USD モデルに変換します。
 
 ```bash
-python -m asset_converter model <robot.urdf> --target isaac -o OUT \
+just docker run -- python -m asset_converter model <robot.urdf> --target isaac -o OUT \
     [--package NAME=PATH]... \
     [--actuation config/actuation.toml] \
     [--sensors config/sensors.toml] \

@@ -19,7 +19,7 @@ URDF + TOML 轉 USD 轉換工具。在官方 urdf-usd-converter 基礎上補充�
 將 URDF 轉成分層 USD 模型：
 
 ```bash
-python -m asset_converter model <robot.urdf> --target isaac -o OUT \
+just docker run -- python -m asset_converter model <robot.urdf> --target isaac -o OUT \
     [--package NAME=PATH]... \
     [--actuation config/actuation.toml] \
     [--sensors config/sensors.toml] \

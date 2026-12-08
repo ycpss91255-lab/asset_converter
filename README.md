@@ -19,7 +19,7 @@ The seed's validation logic is covered by pytest in `devel-test` (`test/pytest/u
 Convert a URDF into a layered USD model:
 
 ```bash
-python -m asset_converter model <robot.urdf> --target isaac -o OUT \
+just docker run -- python -m asset_converter model <robot.urdf> --target isaac -o OUT \
     [--package NAME=PATH]... \
     [--actuation config/actuation.toml] \
     [--sensors config/sensors.toml] \
