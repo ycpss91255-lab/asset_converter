@@ -11,6 +11,8 @@ from pathlib import Path
 from asset_converter.contact import DEFAULT_FRICTION
 from asset_converter.convert import ConvertError
 from asset_converter.gazebo_mesh import bundle_meshes
+from asset_converter.gazebo_sensors import preserve_sensor_mounts, write_sensors
+from asset_converter.ir.model import Sensor
 from asset_converter.loss_report import LossReport
 from asset_converter.world_link import WORLD_LINK_NAME, WorldLinkError, urdf_has_world_link
 
@@ -122,12 +124,18 @@ def _child(parent: ET.Element, tag: str) -> ET.Element:
     return ET.SubElement(parent, tag) if child is None else child
 
 
-def _parse_urdf(urdf: Path, stage: Path, overrides: dict[str, float]) -> ET.Element:
+def _parse_urdf(
+    urdf: Path, stage: Path, overrides: dict[str, float], sensors: tuple[Sensor, ...]
+) -> ET.Element:
     with tempfile.TemporaryDirectory(dir=stage) as tmp:
         source = Path(tmp) / urdf.name
         shutil.copyfile(urdf, source)
-        robot = ET.parse(source).getroot()
+        tree = ET.parse(source)
+        robot = tree.getroot()
         _check_link_inertials(robot)
+        if sensors:
+            preserve_sensor_mounts(robot, sensors)
+            tree.write(source, encoding="utf-8", xml_declaration=True)
         root = _read_sdf(source)
         moved = _reduced_friction(robot, root, source, overrides)
 
@@ -144,10 +152,13 @@ def _parse_urdf(urdf: Path, stage: Path, overrides: dict[str, float]) -> ET.Elem
 
 
 def convert_into(urdf, stage, packages, contact, drives, sensor_list, report: LossReport) -> Path:
-    root = _parse_urdf(urdf, stage, contact or {})
-    name = root.find("model").get("name", "")
+    sensors = sensor_list or ()
+    root = _parse_urdf(urdf, stage, contact or {}, sensors)
+    model = root.find("model")
+    name = model.get("name", "")
     if not name or Path(name).name != name or name == "..":
         raise ConvertError(f"invalid Gazebo model directory name: {name!r}")
+    write_sensors(model, sensors, report)
     directory = stage / name
     directory.mkdir()
     bundle_meshes(root, urdf.parent, packages or {}, directory / "meshes")
