@@ -5,7 +5,6 @@ import shutil
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
-from itertools import count
 from pathlib import Path
 
 from asset_converter.collision_report import report_collision_losses
@@ -47,27 +46,44 @@ def _check_link_inertials(robot: ET.Element) -> None:
         urdf_has_world_link(robot)
     except WorldLinkError as exc:
         raise ConvertError(str(exc)) from exc
+    link_names = {link.get("name") for link in robot.findall("link")}
     parent_by_child = {}
-    joint_types_by_parent = {}
+    children_by_parent = {}
     for joint in robot.findall("joint"):
         parent = joint.find("parent")
         child = joint.find("child")
         if parent is None or child is None:
             continue  # gz reports malformed joints.
+        for endpoint in (parent, child):
+            reference = endpoint.get("link")
+            if reference is not None and reference not in link_names:
+                raise ConvertError(
+                    f"URDF joint {joint.get('name')!r} has unknown {endpoint.tag} link {reference!r}"
+                )
         name = parent.get("link")
         parent_by_child[child.get("link")] = name
-        joint_types_by_parent.setdefault(name, set()).add(joint.get("type"))
+        children_by_parent.setdefault(name, []).append((joint.get("type"), child.get("link")))
+
+    inertial_links = {link.get("name") for link in robot.findall("link[inertial]")}
+    fixed_children = {
+        name: {child for _, child in joints}
+        for name, joints in children_by_parent.items()
+        if all(kind == "fixed" for kind, _ in joints)
+    }
+    # A footprint can inherit inertia from a fixed child. The world anchor
+    # can attach either to that footprint or directly to a massive link.
+    base_frames = {name for name, children in fixed_children.items() if children & inertial_links}
+    if fixed_children.get(WORLD_LINK_NAME, set()) & base_frames:
+        base_frames.add(WORLD_LINK_NAME)
 
     for link in robot.findall("link"):
         if link.find("inertial") is not None:
             continue
         name = link.get("name")
-        # sdformat can merge a fixed child's inertia into an empty base frame,
-        # and treats a fixed joint from world as an anchor.
         if (
             len(link) == 0
             and parent_by_child.get(name) in (None, WORLD_LINK_NAME)
-            and joint_types_by_parent.get(name) == {"fixed"}
+            and name in base_frames
         ):
             continue
         raise ConvertError(f"URDF link {name!r} has no <inertial>")
@@ -96,28 +112,24 @@ def _reduced_friction(robot, sdf, source, overrides) -> dict[tuple[str, str], fl
     if not reduced or not overrides:
         return {}
 
-    # Named collisions can have the same URDF name on different links. Let
-    # sdformat do the same reduction with identifiable shapes in a scratch
-    # copy. Keeping the names intact yields the same keys as the real SDF.
-    used_radii = {
-        float(r.text) for r in sdf.findall("model/link/collision/geometry/sphere/radius")
-    }
-    markers = (r for r in count(1) if r not in used_radii)
-    friction_by_radius = {}
-    for link in reduced:
-        radius = next(markers)
-        friction_by_radius[radius] = overrides.get(link.get("name"), DEFAULT_FRICTION)
+    # Keep collision names intact so sdformat produces the same final names.
+    # Only the scratch parse sees these mesh URIs. Its private directory
+    # gives them a namespace independent of the input model's assets.
+    friction_by_uri = {}
+    for index, link in enumerate(reduced):
+        marker = (source.parent / f"friction-{index}.stl").as_uri()
+        friction_by_uri[marker] = overrides.get(link.get("name"), DEFAULT_FRICTION)
         for geometry in link.findall("collision/geometry"):
             geometry.clear()
-            ET.SubElement(geometry, "sphere", radius=str(radius))
+            ET.SubElement(geometry, "mesh", filename=marker)
     ET.ElementTree(robot).write(source, encoding="utf-8", xml_declaration=True)
     marked = _read_sdf(source)
     moved = {}
     for link in marked.findall("model/link"):
         for collision in link.findall("collision"):
-            radius = float(collision.findtext("geometry/sphere/radius", default="0"))
-            if radius in friction_by_radius:
-                moved[link.attrib["name"], collision.attrib["name"]] = friction_by_radius[radius]
+            uri = collision.findtext("geometry/mesh/uri")
+            if uri in friction_by_uri:
+                moved[link.attrib["name"], collision.attrib["name"]] = friction_by_uri[uri]
     return moved
 
 
