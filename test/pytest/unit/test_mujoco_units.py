@@ -41,12 +41,12 @@ def test_hinge_range_stays_in_radians_in_xml_and_compiled_model(hinge_urdf, tmp_
     assert model.jnt_range[elbow] == pytest.approx(expected)
 
 
-@pytest.mark.parametrize(("mode", "gains", "expected_gain"), [
-    ("position", "kp_Nm_rad = 7.5\nkd_Nms_rad = 0.0", 7.5),
-    ("velocity", "kv_Nms_rad = 2.25", 2.25),
+@pytest.mark.parametrize(("mode", "gains", "expected_gain", "expected_kv"), [
+    ("position", "kp_Nm_rad = 7.5\nkd_Nms_rad = 1.25", 7.5, 1.25),
+    ("velocity", "kv_Nms_rad = 2.25", 2.25, 2.25),
 ])
 def test_compiled_drive_keeps_per_radian_gain(
-    hinge_urdf, tmp_path, load_mjcf, mode, gains, expected_gain,
+    hinge_urdf, tmp_path, load_mjcf, mode, gains, expected_gain, expected_kv,
 ):
     actuation = tmp_path / "actuation.toml"
     actuation.write_text(
@@ -57,5 +57,20 @@ def test_compiled_drive_keeps_per_radian_gain(
     model = load_mjcf(path)
     elbow = model.joint("elbow").id
     # Both servos take their control input in SI (rad or rad/s).
-    joint_gains = model.actuator_gainprm[model.actuator_trnid[:, 0] == elbow, 0]
-    assert expected_gain in joint_gains
+    assert model.nu == 1
+    assert model.actuator_trnid[0, 0] == elbow
+    assert model.actuator_gainprm[0, 0] == pytest.approx(expected_gain)
+    # A servo's velocity feedback contributes -kv * joint_velocity.
+    assert model.actuator_biasprm[0, 2] == pytest.approx(-expected_kv)
+
+
+@pytest.mark.parametrize("mode", ["effort", "passive"])
+def test_drive_mode_emits_no_actuator(hinge_urdf, tmp_path, load_mjcf, mode):
+    actuation = tmp_path / "actuation.toml"
+    actuation.write_text(
+        'schema_version = "1.0"\n[[joint]]\njoint = "elbow"\n'
+        f'mode = "{mode}"\n'
+    )
+    path = convert_urdf(hinge_urdf, tmp_path / "out", actuation=actuation)
+    assert ET.parse(path).find("./actuator/*") is None
+    assert load_mjcf(path).nu == 0

@@ -17,6 +17,7 @@ from asset_converter.contact import DEFAULT_FRICTION, ContactError, load_contact
 from asset_converter.frontends.actuation import load_actuation
 from asset_converter.frontends.sensors import load_sensors
 from asset_converter.ir.model import Drive
+from asset_converter.ir.units import check_number
 from asset_converter.preflight import PreflightError, check_urdf, resolve_mesh_uri
 
 
@@ -53,6 +54,43 @@ def _apply_friction(spec: mujoco.MjSpec, contact: str | Path | None) -> None:
                 unused.discard(body.name)
     if unused:
         raise ContactError(f"{contact}: no collision for link(s): {', '.join(sorted(unused))}")
+
+
+def _apply_joint_properties(
+    model: ET.Element, robot: ET.Element, drives: Mapping[str, Drive],
+) -> None:
+    joints = {joint.get("name"): joint for joint in model.iterfind("./worldbody//joint")}
+    for name, drive in drives.items():
+        if name not in joints:
+            raise ValueError(f"drive target {name!r} is missing from the imported model")
+        if "armature_kgm2" in drive.extras:
+            field = f"joint {name!r} extras.armature_kgm2"
+            armature = check_number(drive.extras["armature_kgm2"], field)
+            if armature < 0:
+                raise ValueError(f"{field} must be non-negative")
+            joints[name].set("armature", str(armature))
+
+    # The URDF importer can discard equal bounds as if they were absent.
+    for source in robot.findall("joint"):
+        name = source.get("name")
+        joint = joints.get(name)
+        if joint is None:
+            continue
+        limit = source.find("limit")
+        if source.get("type") == "continuous":
+            joint.attrib.pop("range", None)
+        elif source.get("type") in ("revolute", "prismatic") and limit is not None:
+            lower, upper = limit.get("lower"), limit.get("upper")
+            if lower is not None and upper is not None and float(lower) >= float(upper):
+                raise ValueError(f"joint {name!r} needs lower < upper, got [{lower}, {upper}]")
+        dynamics = source.find("dynamics")
+        if dynamics is not None:
+            for attr, mjcf_attr in (("damping", "damping"), ("friction", "frictionloss")):
+                if attr in dynamics.attrib:
+                    joint.set(mjcf_attr, dynamics.attrib[attr])
+
+    for joint in model.iterfind("./worldbody//joint"):
+        joint.set("limited", "true" if "range" in joint.attrib else "false")
 
 
 def _serialize_model(
@@ -105,6 +143,7 @@ def _write_model(
                            meshdir=str(stage / "meshes"))
     spec = mujoco.MjSpec.from_string(ET.tostring(robot, encoding="unicode"))
     model = _serialize_model(spec, drives, contact)
+    _apply_joint_properties(model, robot, drives)
     # from_string has no source directory. Once serialized, the same assets
     # resolve relative to the MJCF, including after moving the output tree.
     model_compiler = model.find("compiler")
