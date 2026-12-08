@@ -1,11 +1,13 @@
 """The Docker test image provides the Gazebo SDF and simulator commands."""
 
 import re
+import shutil
 import subprocess
 
 import pytest
 
 
+@pytest.mark.skipif(shutil.which("gz") is None, reason="gz is missing from PATH")
 @pytest.mark.parametrize(
     ("command", "version_flag"),
     [("sdf", "--versions"), ("sim", "--version")],
