@@ -102,6 +102,75 @@ def test_single_rotating_emitter():
     assert list(_get(prim, pre + "channelId")) == [1]  # #116: 1-based
 
 
+# Reference grids and encoder ticks from the SOLID_STATE measurements in #108.
+@pytest.mark.parametrize("lo,hi,samples,rate,ticks_per_deg,first_tick,tick_hz", [
+    (-135, 135, 271, 10, 1, 0, 3600),
+    (-45, 225, 811, 15, 3, 135, 16200),
+], ids=["271-at-10Hz", "TiM781-811-at-15Hz"])
+def test_partial_sweep_matches_measured_emitter_schedule(
+        lo, hi, samples, rate, ticks_per_deg, first_tick, tick_hz):
+    prim = _author(_stage(), min_angle_deg=lo, max_angle_deg=hi,
+                   samples=samples, scan_rate_hz=rate)
+    core = "omni:sensor:Core:"
+    emitter = core + "emitterState:s001:"
+    assert prim.GetTypeName() == "OmniLidar"
+    assert lidar_elevation_count(prim) == 1
+    assert _get(prim, core + "scanType") == "SOLID_STATE"
+    assert _get(prim, core + "patternFiringRateHz") == rate
+    assert _get(prim, core + "scanRateBaseHz") == rate
+    assert _get(prim, core + "numberOfEmitters") == samples
+    assert _get(prim, core + "numberOfChannels") == samples
+
+    # Isaac Core azimuth has the opposite sign to link-frame azimuth (#108).
+    assert list(_get(prim, emitter + "azimuthDeg")) == pytest.approx(
+        [-lo - i / ticks_per_deg for i in range(samples)])
+    assert list(_get(prim, emitter + "elevationDeg")) == [0.0] * samples
+    assert list(_get(prim, emitter + "channelId")) == list(range(1, samples + 1))
+    assert list(_get(prim, emitter + "fireTimeNs")) == [
+        round((first_tick + i) * 1_000_000_000 / tick_hz) for i in range(samples)]
+
+
+@pytest.mark.parametrize("lo,hi,samples,rate", [
+    (-135, 135, 271, 10), (-45, 225, 811, 15),
+], ids=["271-at-10Hz", "TiM781-811-at-15Hz"])
+def test_partial_sweep_authors_measured_solid_state_attributes(lo, hi, samples, rate):
+    common = dict(scan_rate_hz=rate, range_min_m=0.25, range_max_m=12.5,
+                  translation=(1, 2, 3), rpy_deg=(0, 0, 90))
+    rotary = _author(_stage(), **common)
+    partial = _author(_stage(), min_angle_deg=lo, max_angle_deg=hi, samples=samples, **common)
+    assert partial.GetMetadata("apiSchemas") == rotary.GetMetadata("apiSchemas")
+    attrs = {a.GetName(): a.GetTypeName() for a in partial.GetAuthoredAttributes()}
+    core = "omni:sensor:Core:"
+    bank = core + "emitterState:s001:bank"
+    rotary_types = {a.GetName(): a.GetTypeName() for a in rotary.GetAuthoredAttributes()}
+    assert set(rotary_types) == _OFFICIAL_ATTRS
+    measured_types = rotary_types | {
+        core + "numLines": Sdf.ValueTypeNames.UInt,
+        core + "numRaysPerLine": Sdf.ValueTypeNames.UIntArray,
+        core + "maxReturns": Sdf.ValueTypeNames.UInt,
+        bank: Sdf.ValueTypeNames.UIntArray,
+    }
+    # The 271-beam reference explicitly zeroes both angular errors.
+    error_types = {core + field: Sdf.ValueTypeNames.Float
+                   for field in ("azimuthErrorStd", "elevationErrorStd")}
+    if samples == 271:
+        assert attrs == measured_types | error_types
+        for name in error_types:
+            assert _get(partial, name) == 0.0
+    else:
+        assert measured_types.items() <= attrs.items()
+        assert attrs.items() <= (measured_types | error_types).items()
+    assert _get(partial, core + "numLines") == 1
+    assert list(_get(partial, core + "numRaysPerLine")) == [samples]
+    assert _get(partial, core + "maxReturns") == 1
+    assert list(_get(partial, bank)) == [0] * samples
+    assert _get(partial, "omni:sensor:tickRate") == rate
+    for name in ("omni:sensor:Core:nearRangeM", "omni:sensor:Core:farRangeM",
+                 "omni:sensor:Core:accumulateOutputs",
+                 "xformOp:translate", "xformOp:rotateXYZ", "xformOpOrder"):
+        assert _get(partial, name) == _get(rotary, name)
+
+
 def test_pose_authored():
     stage = _stage()
     prim = author_lidar_2d(stage, _P, samples=8, scan_rate_hz=5,
@@ -121,7 +190,6 @@ def test_pose_authored():
     {"min_angle_deg": 10.0, "max_angle_deg": 10.0},
     {"min_angle_deg": 90.0, "max_angle_deg": 0.0},
     {"min_angle_deg": 0.0, "max_angle_deg": 400.0},
-    {"min_angle_deg": 0.0, "max_angle_deg": 180.0},  # partial sweep unsupported
     {"range_min_m": -0.1}, {"range_min_m": 5.0, "range_max_m": 5.0},
     {"range_min_m": 10.0, "range_max_m": 1.0},
     {"range_max_m": float("nan")},
@@ -180,17 +248,17 @@ def test_near_full_span_within_one_step_is_a_full_turn(lo, hi):
         [0.0]  # #116: full turn, start azimuth fixed to 0
 
 
-@pytest.mark.parametrize("hi", [358.9, 361.1])
-def test_span_off_by_more_than_one_step_is_rejected_with_the_range(hi):
-    with pytest.raises(LidarError, match=r"358\.9|361\.1"):
-        _author(_stage(), samples=360, min_angle_deg=0.0, max_angle_deg=hi)
+def test_span_above_full_turn_tolerance_is_rejected_with_the_range():
+    with pytest.raises(LidarError, match=r"361\.1"):
+        _author(_stage(), samples=360, min_angle_deg=0.0, max_angle_deg=361.1)
 
 
 def test_tolerance_scales_with_samples():
-    # 3 deg short is within one step of 360/100 = 3.6 deg, not of 1 deg
-    _author(_stage(), samples=100, min_angle_deg=0.0, max_angle_deg=357.0)
-    with pytest.raises(LidarError):
-        _author(_stage(), samples=360, min_angle_deg=0.0, max_angle_deg=357.0)
+    # At 357 degrees, 120 samples put the span exactly one step short.
+    for samples, scan_type in [(100, "ROTARY"), (120, "SOLID_STATE"),
+                               (360, "SOLID_STATE")]:
+        prim = _author(_stage(), samples=samples, min_angle_deg=0.0, max_angle_deg=357.0)
+        assert _get(prim, "omni:sensor:Core:scanType") == scan_type
 
 
 # #118: allow-list of attributes an OmniLidar prim may carry. Source: official

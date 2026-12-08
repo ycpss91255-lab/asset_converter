@@ -26,7 +26,8 @@ just docker run -- python -m asset_converter model <robot.urdf> --target isaac -
     [--contact config/contact.toml]
 ```
 
-- `--target` は必須です。`isaac` は変換を実行し、`gazebo` は未実装です（exit 2、出力なし）。
+- 必須の `--target` でバックエンドを指定します。`isaac` は USD を出力します。`gazebo` は入力を検証し、`PATH` 上の `gz` を探します。#148 で SDF 出力が追加されるまでは終了コード 1 を返し、既存の出力を保持します。
+- `just docker run -- python -m asset_converter model robot.urdf --target mujoco -o OUT` は `OUT/robot.xml` を生成し、モデルが参照するメッシュをコピーします。
 - `--package NAME=PATH` は `package://NAME` のルートに対応し、繰り返し指定できます。
 - TOML ファイルはすべて任意で、自動検索はしません。
 - 終了コード：`0` 成功、`1` 変換または検証の失敗（メッセージにファイルまたはフィールドを表示、traceback なし、出力は残さない）、`2` 使い方の誤り。

@@ -7,3 +7,5 @@ PyYAML>=6,<7
 # urdf-usd-converter 0.4.0 requires tinyobjloader>=2.0.0rc13 but calls
 # tinyobjloader.ObjReader, which 2.0.1 removed (import fails). Pin the rc.
 tinyobjloader==2.0.0rc13
+# Official URDF importer and MJCF writer for --target mujoco.
+mujoco==3.3.7
