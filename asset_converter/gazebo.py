@@ -8,6 +8,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from asset_converter.convert import ConvertError
+from asset_converter.gazebo_drive import write_drives
 from asset_converter.gazebo_mesh import bundle_meshes
 from asset_converter.gazebo_sensors import preserve_sensor_mounts, write_sensors
 from asset_converter.ir.model import Sensor
@@ -100,6 +101,7 @@ def convert_into(urdf, stage, packages, contact, drives, sensor_list, report: Lo
     if not name or Path(name).name != name or name == "..":
         raise ConvertError(f"invalid Gazebo model directory name: {name!r}")
     write_sensors(model, sensors, report)
+    write_drives(model, drives or {}, report)
     directory = stage / name
     directory.mkdir()
     bundle_meshes(root, urdf.parent, packages or {}, directory / "meshes")
