@@ -32,6 +32,12 @@ just docker run -- python -m asset_converter model <robot.urdf> --target isaac -
 - TOML 檔皆為選填，不會自動搜尋。
 - Exit code：`0` 成功；`1` 轉換或驗證失敗（訊息指出檔案或欄位，不印 traceback，不留輸出）；`2` 用法錯誤。
 
+## Isaac Sim 的已知限制
+
+在 PhysX 6.2 中，若 `Cube` 地面的半厚度為 0.025–0.1 m，且寬度至少為 40 m，`UsdGeom.Cylinder` 碰撞體就不會與地面產生接觸。使用這種碰撞體的車輪可能空轉，機器人無法前進。PhysX 內部的根本原因尚未確認。
+
+建議地面使用 `UsdGeom.Plane`、零厚度的 `UsdGeom.Mesh` 平面，或半厚度至少為 0.25 m 的 `Cube`。若場景只能使用薄 `Cube` 地面，請啟用執行階段設定 `/physics/collisionApproximateCylinders=true`。
+
 ## 網格格式與顏色
 
 要保留視覺顏色請使用 DAE（COLLADA）網格：DAE 材質的 diffuse 顏色會以綁定 material 的形式保留在 USD 中，`.dae` 參考（含 `package://`）不會被降級成 STL。STL 沒有顏色，顏色須在 USD 端另外套用。只帶 diffuse 顏色（不含 PBR 的 roughness / metallic），轉換器以線性色彩空間儲存。
