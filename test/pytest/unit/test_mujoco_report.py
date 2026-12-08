@@ -1,0 +1,148 @@
+import json
+import subprocess
+import sys
+
+import pytest
+
+
+@pytest.fixture
+def rig(tmp_path):
+    urdf = tmp_path / "rig.urdf"
+    urdf.write_text("""<robot name="rig">
+  <link name="mount">
+    <collision><geometry><box size="1 1 1"/></geometry></collision>
+  </link>
+</robot>""")
+    return urdf
+
+
+@pytest.fixture
+def depth_camera(tmp_path):
+    sensors = tmp_path / "sensors.toml"
+    sensors.write_text("""schema_version = "1.0"
+[[sensor]]
+name = "front"
+type = "depth_camera"
+link = "mount"
+update_rate_hz = 30
+width_px = 640
+height_px = 480
+horizontal_fov_rad = 1.0
+clip_near_m = 0.03
+clip_far_m = 100
+depth_min_m = 0.6
+depth_max_m = 6.0
+""")
+    return sensors
+
+
+def _convert(urdf, out, *options):
+    return subprocess.run(
+        [sys.executable, "-m", "asset_converter", "model", urdf,
+         "--target", "mujoco", "-o", out, *options],
+        capture_output=True, text=True,
+    )
+
+
+def _unsupported(report, kind, name, field):
+    entry, = (item for item in report["entries"]
+              if (item["kind"], item["name"], item["field"]) == (kind, name, field))
+    assert entry["status"] == "unsupported"
+    assert entry["reason"].strip()
+    return entry
+
+
+def test_mujoco_depth_camera_report_is_reproducible(rig, depth_camera, tmp_path):
+    def check_key_order(pairs):
+        keys = [key for key, _ in pairs]
+        assert keys == sorted(keys)
+        return dict(pairs)
+
+    reports = []
+    for out in (tmp_path / "first", tmp_path / "second"):
+        result = _convert(rig, out, "--sensors", depth_camera)
+        assert result.returncode == 0, result.stderr
+        raw = (out / "conversion_report.json").read_bytes()
+        report = json.loads(raw, object_pairs_hook=check_key_order)
+        assert report["target"] == "mujoco"
+        entry = _unsupported(report, "sensor", "front", "type")
+        assert entry["value"] == "depth_camera"
+        assert (
+            "conversion-loss: target=mujoco status=unsupported "
+            f"field=sensor/front.type value=depth_camera reason={entry['reason']}"
+        ) in result.stderr.splitlines()
+        assert entry["reason"] not in (out / "rig.xml").read_text()
+        reports.append(raw)
+    assert reports[0] == reports[1]
+
+
+def test_mujoco_strict_rejects_depth_camera(rig, depth_camera, tmp_path):
+    out = tmp_path / "out"
+    result = _convert(rig, out, "--sensors", depth_camera, "--strict")
+    assert result.returncode == 1, result.stderr
+    assert (
+        "conversion-loss: target=mujoco status=unsupported "
+        "field=sensor/front.type value=depth_camera reason="
+    ) in result.stderr
+    assert result.stdout == ""
+    assert not out.exists()
+
+
+def test_mujoco_reports_unsupported_3d_lidar(rig, tmp_path):
+    sensors = tmp_path / "sensors.toml"
+    sensors.write_text("""schema_version = "1.0"
+[[sensor]]
+name = "scanner"
+type = "3d_lidar"
+link = "mount"
+update_rate_hz = 10
+samples = 360
+channels = 16
+min_angle_rad = -3.14
+max_angle_rad = 3.14
+vertical_min_angle_rad = -0.25
+vertical_max_angle_rad = 0.25
+range_min_m = 0.1
+range_max_m = 50
+""")
+    out = tmp_path / "out"
+    result = _convert(rig, out, "--sensors", sensors)
+    assert result.returncode == 0, result.stderr
+    report = json.loads((out / "conversion_report.json").read_bytes())
+    assert _unsupported(report, "sensor", "scanner", "type")["value"] == "3d_lidar"
+
+
+def test_mujoco_reports_unmapped_joint_velocity_limit(tmp_path):
+    urdf = tmp_path / "arm.urdf"
+    urdf.write_text("""<robot name="arm">
+  <link name="base"/>
+  <link name="arm">
+    <collision><geometry><box size="0.1 0.2 0.3"/></geometry></collision>
+  </link>
+  <joint name="elbow" type="revolute">
+    <parent link="base"/><child link="arm"/><axis xyz="0 1 0"/>
+    <limit lower="-1" upper="1" effort="10" velocity="2.5"/>
+  </joint>
+</robot>""")
+    out = tmp_path / "out"
+    result = _convert(urdf, out)
+    assert result.returncode == 0, result.stderr
+    report = json.loads((out / "conversion_report.json").read_bytes())
+    assert float(_unsupported(report, "joint", "elbow", "velocity")["value"]) == 2.5
+
+
+def test_mujoco_strict_writes_empty_report_for_mapped_friction(rig, tmp_path):
+    contact = tmp_path / "contact.toml"
+    contact.write_text('schema_version = "1.0"\n[[link]]\nlink = "mount"\nfriction = 0.9\n')
+    out = tmp_path / "out"
+    out.mkdir()
+    path = out / "conversion_report.json"
+    path.write_text('{"entries":[{"name":"previous"}],"target":"mujoco"}')
+
+    result = _convert(rig, out, "--contact", contact, "--strict")
+    assert result.returncode == 0, result.stderr
+    assert "conversion-loss:" not in result.stderr
+    assert (out / "rig.xml").is_file()
+    report = json.loads(path.read_bytes())
+    assert report["target"] == "mujoco"
+    assert report["entries"] == []
