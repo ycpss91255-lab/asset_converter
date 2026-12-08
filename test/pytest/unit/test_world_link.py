@@ -2,7 +2,7 @@ import subprocess
 import textwrap
 
 import pytest
-from pxr import Usd
+from pxr import Usd, UsdPhysics
 
 from asset_converter.world_link import (
     apply_world_link_rule,
@@ -144,6 +144,54 @@ def test_with_real_converter(tmp_path, world):
                    capture_output=True, text=True)
     usd = out / "r.usda"
     assert apply_world_link_rule(urdf, usd) is (not world)
-    assert find_synthetic_root_joint(Usd.Stage.Open(str(usd))) is None
+    # 有 world link 時固定關節保留；沒有時已移除
+    assert (find_synthetic_root_joint(Usd.Stage.Open(str(usd))) is not None) is world
     # layered output: the Physics sublayer file was actually rewritten
     assert ("root_joint" in (out / "Payload" / "Physics.usda").read_text()) is False
+
+
+# 根 link 無 inertial（如 TB3 base_footprint）：converter 會以 URDF 關節名稱
+# 輸出一個從根 Xform 到底座的 FixedJoint（不叫 root_joint）。
+_FOOTPRINT = (
+    '<link name="base_footprint"/>'
+    '<joint name="base_joint" type="fixed"><parent link="base_footprint"/>'
+    '<child link="base_link"/><origin xyz="0 0 0.01"/></joint>'
+)
+
+
+def _anchored_to_non_rigid(stage):
+    """Joints that have a body target which is not a rigid body prim."""
+    bad = []
+    for prim in stage.Traverse():
+        joint = UsdPhysics.Joint(prim)
+        if not joint:
+            continue
+        for rel in (joint.GetBody0Rel(), joint.GetBody1Rel()):
+            for t in rel.GetTargets():
+                if not stage.GetPrimAtPath(t).HasAPI(UsdPhysics.RigidBodyAPI):
+                    bad.append(str(prim.GetPath()))
+    return bad
+
+
+@pytest.mark.parametrize("world", [False, True])
+def test_footprint_root_without_inertial(tmp_path, world):
+    head = ('<link name="world"/><joint name="wj" type="fixed">'
+            '<parent link="world"/><child link="base_footprint"/></joint>'
+            if world else "")
+    urdf = _urdf(tmp_path, head + _FOOTPRINT + MOBILE)
+    out = tmp_path / "out"
+    subprocess.run(["urdf_usd_converter", str(urdf), str(out)], check=True,
+                   capture_output=True, text=True)
+    usd = out / "r.usda"
+    assert apply_world_link_rule(urdf, usd) is (not world)
+    bad = _anchored_to_non_rigid(Usd.Stage.Open(str(usd)))
+    if world:
+        assert bad  # 有 world link：維持固定，行為不變
+    else:
+        assert bad == []
+        # 底座仍是有效的浮動 articulation 根
+        stage = Usd.Stage.Open(str(usd))
+        roots = [p for p in stage.Traverse()
+                 if p.HasAPI(UsdPhysics.ArticulationRootAPI)]
+        assert len(roots) == 1
+        assert roots[0].HasAPI(UsdPhysics.RigidBodyAPI)
