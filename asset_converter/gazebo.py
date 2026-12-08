@@ -8,6 +8,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from asset_converter.convert import ConvertError
+from asset_converter.gazebo_sensors import preserve_sensor_mounts, write_sensors
+from asset_converter.ir.model import Sensor
 from asset_converter.loss_report import LossReport
 
 
@@ -34,13 +36,17 @@ def _gz_sdf(option: str, path: Path) -> bytes:
     return result.stdout
 
 
-def _parse_urdf(urdf: Path, stage: Path) -> ET.Element:
+def _parse_urdf(urdf: Path, stage: Path, sensors: tuple[Sensor, ...]) -> ET.Element:
     with tempfile.TemporaryDirectory(dir=stage) as tmp:
         source = Path(tmp) / urdf.name
         shutil.copyfile(urdf, source)
-        for link in ET.parse(source).getroot().findall("link"):
+        tree = ET.parse(source)
+        for link in tree.getroot().findall("link"):
             if link.find("inertial") is None:
                 raise ConvertError(f"URDF link {link.get('name')!r} has no <inertial>")
+        if sensors:
+            preserve_sensor_mounts(tree.getroot(), sensors)
+            tree.write(source, encoding="utf-8", xml_declaration=True)
         stdout = _gz_sdf("-p", source)
 
     try:
@@ -55,10 +61,13 @@ def _parse_urdf(urdf: Path, stage: Path) -> ET.Element:
 
 
 def convert_into(urdf, stage, packages, contact, drives, sensor_list, report: LossReport) -> Path:
-    root = _parse_urdf(urdf, stage)
-    name = root.find("model").get("name", "")
+    sensors = sensor_list or ()
+    root = _parse_urdf(urdf, stage, sensors)
+    model = root.find("model")
+    name = model.get("name", "")
     if not name or Path(name).name != name or name == "..":
         raise ConvertError(f"invalid Gazebo model directory name: {name!r}")
+    write_sensors(model, sensors, report)
     directory = stage / name
     directory.mkdir()
     product = directory / "model.sdf"
