@@ -16,6 +16,7 @@ import mujoco
 from asset_converter.contact import DEFAULT_FRICTION, ContactError, load_contact
 from asset_converter.frontends.actuation import load_actuation
 from asset_converter.frontends.sensors import load_sensors
+from asset_converter.ir.model import Drive
 from asset_converter.preflight import PreflightError, check_urdf, resolve_mesh_uri
 
 
@@ -38,7 +39,7 @@ def _stage_meshes(
         mesh.set("filename", names[path])
 
 
-def _serialize_with_friction(spec: mujoco.MjSpec, contact: str | Path | None) -> ET.Element:
+def _apply_friction(spec: mujoco.MjSpec, contact: str | Path | None) -> None:
     overrides = load_contact(contact) if contact is not None else {}
     unused = set(overrides)
     # MJCF geom friction order and defaults: sliding, torsional, rolling.
@@ -53,7 +54,20 @@ def _serialize_with_friction(spec: mujoco.MjSpec, contact: str | Path | None) ->
     if unused:
         raise ContactError(f"{contact}: no collision for link(s): {', '.join(sorted(unused))}")
 
+
+def _serialize_model(
+    spec: mujoco.MjSpec, drives: Mapping[str, Drive], contact: str | Path | None,
+) -> ET.Element:
+    _apply_friction(spec, contact)
     model = ET.fromstring(spec.to_xml())
+    # to_xml() rounds to six significant digits. Use the imported SI bounds
+    # so loading the published MJCF recovers the original joint range.
+    ranges = {joint.name: joint.range for joint in spec.joints if any(joint.range)}
+    for joint in model.iterfind("./worldbody//joint"):
+        bounds = ranges.get(joint.get("name"))
+        if bounds is not None:
+            joint.set("range", " ".join(str(float(value)) for value in bounds))
+
     # to_xml() elides default values. Write the full spec vector even for
     # unnamed geoms, which retain their order within each imported body.
     for body in model.findall("worldbody") + model.findall("worldbody//body"):
@@ -61,11 +75,25 @@ def _serialize_with_friction(spec: mujoco.MjSpec, contact: str | Path | None) ->
         for geom, element in zip(spec_body.geoms, body.findall("geom"), strict=True):
             if geom.contype or geom.conaffinity:
                 element.set("friction", " ".join(map(str, geom.friction)))
+
+    # MuJoCo servos take SI controls, so per-radian gains pass through directly.
+    actuators = model.find("actuator")
+    for name, drive in drives.items():
+        if drive.mode == "position":
+            gains = {"kp": str(drive.kp_Nm_rad), "kv": str(drive.kd_Nms_rad)}
+        elif drive.mode == "velocity":
+            gains = {"kv": str(drive.kv_Nms_rad)}
+        else:
+            continue
+        if actuators is None:
+            actuators = ET.SubElement(model, "actuator")
+        ET.SubElement(actuators, drive.mode, name=name, joint=name, **gains)
     return model
 
 
 def _write_model(
-    robot: ET.Element, stage: Path, filename: str, contact: str | Path | None,
+    robot: ET.Element, stage: Path, filename: str, drives: Mapping[str, Drive],
+    contact: str | Path | None,
 ) -> None:
     extension = robot.find("mujoco")
     if extension is None:
@@ -73,16 +101,16 @@ def _write_model(
     compiler = extension.find("compiler")
     if compiler is None:
         compiler = ET.SubElement(extension, "compiler")
-    compiler.attrib.update(discardvisual="false", fusestatic="false",
+    compiler.attrib.update(angle="radian", discardvisual="false", fusestatic="false",
                            meshdir=str(stage / "meshes"))
     spec = mujoco.MjSpec.from_string(ET.tostring(robot, encoding="unicode"))
-    model = _serialize_with_friction(spec, contact)
+    model = _serialize_model(spec, drives, contact)
     # from_string has no source directory. Once serialized, the same assets
     # resolve relative to the MJCF, including after moving the output tree.
     model_compiler = model.find("compiler")
     if model_compiler is None:
         model_compiler = ET.SubElement(model, "compiler")
-    model_compiler.set("meshdir", "meshes")
+    model_compiler.attrib.update(angle="radian", meshdir="meshes")
     xml = stage / filename
     ET.ElementTree(model).write(xml, encoding="utf-8")
     mujoco.MjModel.from_xml_path(str(xml))
@@ -132,12 +160,11 @@ def convert_urdf(
     """Validate the URDF and optional TOMLs, then publish OUT/<urdf stem>.xml."""
     urdf = Path(urdf_path).resolve()
     out = Path(out_dir).resolve()
-    check_urdf(urdf, packages)
+    check_urdf(urdf, packages, target="mujoco")
     robot = ET.parse(urdf).getroot()
     if robot.tag != "robot":
         raise ValueError(f"{urdf}: expected a URDF <robot> root")
-    if actuation is not None:
-        load_actuation(actuation, urdf)
+    drives = load_actuation(actuation, urdf) if actuation is not None else {}
     if sensors is not None:
         load_sensors(sensors, {link.get("name") for link in robot.findall("link")})
 
@@ -150,7 +177,7 @@ def convert_urdf(
         stage.mkdir()
         _stage_meshes(robot, urdf.parent, packages or {}, stage / "meshes")
         try:
-            _write_model(robot, stage, filename, contact)
+            _write_model(robot, stage, filename, drives, contact)
         except (mujoco.FatalError, ValueError) as e:
             raise ValueError(f"cannot convert {urdf}: {e}") from e
         _publish(stage, out, filename)
