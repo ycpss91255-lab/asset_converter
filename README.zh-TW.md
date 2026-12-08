@@ -16,11 +16,12 @@ URDF + TOML 轉 USD 轉換工具。在官方 urdf-usd-converter 基礎上補充�
 
 ## 用法
 
-將 URDF 轉成分層 USD 模型：
+將 URDF 或 xacro 模型轉成分層 USD。
 
 ```bash
-just docker run -- python -m asset_converter model <robot.urdf> --target isaac -o OUT \
+just docker run -- python -m asset_converter model robot.urdf.xacro --target isaac -o OUT \
     [--package NAME=PATH]... \
+    [--xacro-arg name:=value]... \
     [--actuation config/actuation.toml] \
     [--sensors config/sensors.toml] \
     [--contact config/contact.toml] \
@@ -30,7 +31,9 @@ just docker run -- python -m asset_converter model <robot.urdf> --target isaac -
 - `--target` 指定後端，為必填參數。`isaac` 寫出 USD。`gazebo` 以 `gz sdf -p` 轉換 URDF，通過 `gz sdf -k` 驗證後，在 `OUT/<模型名稱>/` 寫入 `model.sdf`、`model.config` 並建立 `meshes/` 目錄。Mesh URI 沿用解析器輸出的值。
 - Gazebo 需要在 `PATH` 中找到 `gz`。模型沿用解析器輸出的 SDF 版本（Harmonic 為 1.11，Ionic 為 1.12）。Ionic 另需安裝 `sdformat15-cli`。每個 URDF link 都需要 `<inertial>` 元素。
 - `just docker run -- python -m asset_converter model robot.urdf --target mujoco -o OUT` 會產生 `OUT/robot.xml`，並複製模型引用的網格檔。
-- `--package NAME=PATH` 對應 `package://NAME` 的根目錄，可重複。
+- Isaac、Gazebo 和 MuJoCo 都支援 `.urdf`、`.urdf.xacro` 和 `.xacro`。轉換映像會以官方 Python 套件將 xacro 展開為暫存 URDF，再執行預檢。純 URDF 直接進入預檢。
+- `--package NAME=PATH` 將 `$(find NAME)` 與 `package://NAME/` 對應到同一個套件目錄。套件根目錄和網格的相對路徑以入口模型所在目錄為準。每個套件各指定一次。
+- 每個要覆寫的參數各用一次 `--xacro-arg name:=value`，例如 `--xacro-arg position:=rear --xacro-arg device:=lidar`。省略的參數會沿用 xacro 宣告的預設值。
 - TOML 檔皆為選填，不會自動搜尋。
 - Exit code：`0` 成功；`1` 轉換或驗證失敗（訊息指出檔案或欄位，不印 traceback，不留輸出）；`2` 用法錯誤。
 
