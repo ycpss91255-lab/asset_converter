@@ -33,6 +33,21 @@ just docker run -- python -m asset_converter model <robot.urdf> --target isaac -
 - The TOML files are optional and are never searched for automatically.
 - Exit codes: `0` success; `1` conversion or validation failure (message names the file or field, no traceback, no output left behind); `2` usage error.
 
+## Isaac USD output
+
+Open `OUT/<robot-name>.usda` and keep its sibling `Payload/` directory with it. The root layer loads `Payload/Contents.usda` as a payload. The converter keeps the native urdf-usd-converter 0.4.0 layout. [Structure decision and example output](https://github.com/ycpss91255-lab/asset_converter/issues/80#issuecomment-7526724900)
+
+| File in `Payload/` | Contents |
+| --- | --- |
+| `Contents.usda` | Composes the physics, geometry, and available material layers. |
+| `Geometry.usda` | Places visual and collision shapes in the link hierarchy. |
+| `GeometryLibrary.usdc` | Stores reusable mesh data referenced by the geometry layer. |
+| `Materials.usda` | References material definitions and binds them to visual geometry. |
+| `MaterialsLibrary.usdc` | Stores reusable material and shader definitions. |
+| `Physics.usda` | Defines rigid bodies, mass and inertia, joints, articulation roots, and collision APIs. USD Physics and Newton attributes share this layer. |
+
+Meshes and materials determine which libraries are present. With primitive shapes alone, the package can contain just the contents, geometry, and physics layers under `Payload/`.
+
 ## Mesh formats and color
 
 To keep visual color, use DAE (COLLADA) meshes: the DAE material diffuse color is preserved in the USD as a bound material, and `.dae` references (including `package://`) are never downgraded to STL. STL carries no color; apply color on the USD side separately. Only the diffuse color is carried (no PBR roughness / metallic); the converter stores it in linear color space.
