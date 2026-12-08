@@ -2,7 +2,8 @@
 
 * URDF has a link named ``world``  -> fixed base (converter output kept as is).
 * URDF has no ``world`` link       -> floating base: the synthetic
-  ``root_joint`` inserted by urdf-usd-converter is removed.
+  fixed joint from the root Xform to the base (``root_joint``, or named after
+  the URDF joint when the root link has no inertial) is removed.
 
 The decision is made by matching the link *name* ``world`` in the URDF, not by
 the converter's ghost-link detection. A ``world`` link carrying inertial,
@@ -17,7 +18,6 @@ from pathlib import Path
 from pxr import Usd, UsdPhysics
 
 WORLD_LINK_NAME = "world"
-ROOT_JOINT_NAME = "root_joint"
 _FORBIDDEN_CHILDREN = ("inertial", "visual", "collision")
 
 
@@ -49,18 +49,19 @@ def urdf_has_world_link(urdf_path: str | Path) -> bool:
 
 
 def find_synthetic_root_joint(stage: Usd.Stage) -> Usd.Prim | None:
-    """Locate the converter's synthetic root joint, or None.
+    """Locate the fixed joint that anchors the base to the root Xform, or None.
 
-    It is a PhysicsFixedJoint named ``root_joint`` whose body0 is the
-    defaultPrim (an Xform without RigidBodyAPI). A real URDF joint named
-    ``root_joint`` would have a link as body0, so it is not matched.
+    It is a PhysicsFixedJoint whose body0 is the defaultPrim (an Xform without
+    RigidBodyAPI, so UsdPhysics anchors that end to the world). The converter
+    names it ``root_joint`` when the root link is a ghost link, but when the
+    root link has no inertial (e.g. TurtleBot3 ``base_footprint``) it is named
+    after the URDF joint, so the name is not checked. A real fixed joint
+    between two links has a link as body0, so it is not matched.
     """
     default = stage.GetDefaultPrim()
-    if not default:
+    if not default or default.HasAPI(UsdPhysics.RigidBodyAPI):
         return None
     for prim in stage.Traverse():
-        if prim.GetName() != ROOT_JOINT_NAME:
-            continue
         joint = UsdPhysics.FixedJoint(prim)
         if not joint:
             continue
