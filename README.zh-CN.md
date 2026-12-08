@@ -43,6 +43,21 @@ just docker run -- python -m asset_converter model <robot.urdf> --target isaac -
 
 建议地面使用 `UsdGeom.Plane`、零厚度的 `UsdGeom.Mesh` 平面，或半厚度至少为 0.25 m 的 `Cube`。如果场景只能使用薄 `Cube` 地面，请启用运行时设置 `/physics/collisionApproximateCylinders=true`。
 
+## Isaac USD 输出结构
+
+打开 `OUT/<机器人名称>.usda`，移动时请保留同级的 `Payload/` 目录。根图层通过 payload 加载 `Payload/Contents.usda`，沿用 urdf-usd-converter 0.4.0 的原生分层。[结构决议与输出示例](https://github.com/ycpss91255-lab/asset_converter/issues/80#issuecomment-7526724900)
+
+| `Payload/` 中的文件 | 内容 |
+| --- | --- |
+| `Contents.usda` | 组合物理、几何及模型使用的材质图层。 |
+| `Geometry.usda` | 按连杆层级放置视觉与碰撞几何。 |
+| `GeometryLibrary.usdc` | 存储几何图层可重复引用的网格数据。 |
+| `Materials.usda` | 引用材质定义，并将材质绑定到视觉几何。 |
+| `MaterialsLibrary.usdc` | 存储可复用的材质与着色器定义。 |
+| `Physics.usda` | 定义刚体、质量与惯性、关节、关节系统根节点及碰撞 API。USD Physics 与 Newton 的属性写在同一层。 |
+
+模型用到的网格与材质决定会生成哪些库图层。只使用基本几何形状时，`Payload/` 中可能只有组合、几何与物理图层。
+
 ## 网格格式与颜色
 
 要保留视觉颜色请使用 DAE（COLLADA）网格：DAE 材质的 diffuse 颜色会以绑定 material 的形式保留在 USD 中，`.dae` 引用（含 `package://`）不会被降级成 STL。STL 没有颜色，颜色须在 USD 端另外应用。只带 diffuse 颜色（不含 PBR 的 roughness / metallic），转换器以线性色彩空间存储。
