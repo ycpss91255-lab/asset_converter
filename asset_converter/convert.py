@@ -1,15 +1,4 @@
-"""URDF -> USD conversion wrapper.
-
-Calls urdf-usd-converter with an explicit ``package://`` map, then applies the
-world link rule, the URDF-derived drives, the contact friction and the sensors.
-
-The converter only auto-resolves ``package://`` when the URDF sits inside the
-package tree, and when a mesh cannot be resolved it logs a warning and emits an
-empty Xform (silent degradation, which also drops collision). This wrapper
-runs preflight.check_urdf first (PreflightError propagates unchanged), then
-compares the meshes referenced by the URDF with the Mesh prims in the output
-and raises ConvertError when some are missing (second guard).
-"""
+"""Model backend dispatch, input validation and staged output publication."""
 
 from __future__ import annotations
 
@@ -20,63 +9,14 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Mapping
 
-from pxr import Tf, Usd, UsdGeom
-from urdf_usd_converter import Converter
-
-from asset_converter.contact import apply_contact, load_contact
-from asset_converter.drive import apply_drives
+from asset_converter.contact import load_contact
 from asset_converter.frontends.actuation import load_actuation
 from asset_converter.frontends.sensors import load_sensors
 from asset_converter.preflight import check_urdf
-from asset_converter.sensors.apply import apply_sensors
-from asset_converter.world_link import apply_world_link_rule
 
 
 class ConvertError(ValueError):
     """Conversion failed or silently lost geometry."""
-
-
-def _ros_packages(
-    packages: Mapping[str, str | Path] | None, urdf_dir: Path
-) -> list[dict[str, str]]:
-    """Absolute package paths (relative ones are relative to the URDF dir)."""
-    result = []
-    for name, path in (packages or {}).items():
-        p = Path(path)
-        if not p.is_absolute():
-            p = urdf_dir / p
-        result.append({"name": name, "path": str(p.resolve())})
-    return result
-
-
-def _count_urdf_meshes(urdf_path: Path) -> dict[str, int]:
-    try:
-        root = ET.parse(str(urdf_path)).getroot()
-    except ET.ParseError as e:
-        raise ConvertError(f"cannot parse URDF {urdf_path}: {e}") from e
-    counts = {"visual": 0, "collision": 0}
-    for kind in counts:
-        for elem in root.iter(kind):
-            if elem.find("geometry/mesh") is not None:
-                counts[kind] += 1
-    return counts
-
-
-def _check_meshes(urdf_path: Path, usd_path: Path) -> None:
-    expected = _count_urdf_meshes(urdf_path)
-    stage = Usd.Stage.Open(str(usd_path))
-    found = {"visual": 0, "collision": 0}
-    for prim in stage.Traverse():
-        if prim.IsA(UsdGeom.Mesh):
-            purpose = UsdGeom.Imageable(prim).GetPurposeAttr().Get()
-            found["collision" if purpose == UsdGeom.Tokens.guide else "visual"] += 1
-    missing = {k: expected[k] - found[k] for k in expected if found[k] < expected[k]}
-    if missing:
-        raise ConvertError(
-            f"{urdf_path}: mesh(es) missing in converter output "
-            f"({', '.join(f'{n} {k}' for k, n in missing.items())}); "
-            "unresolved package:// or missing mesh file? pass `packages`"
-        )
 
 
 def _publish(stage: Path, out: Path) -> None:
@@ -122,6 +62,26 @@ def convert_urdf(
     dir that is published only when every step succeeded. Files already in
     ``out_dir`` are never deleted (same-named ones are overwritten on success).
     """
+    return convert_model("isaac", urdf_path, out_dir, packages, contact, actuation, sensors)
+
+
+def convert_model(
+    target: str,
+    urdf_path: str | Path,
+    out_dir: str | Path,
+    packages: Mapping[str, str | Path] | None = None,
+    contact: str | Path | None = None,
+    actuation: str | Path | None = None,
+    sensors: str | Path | None = None,
+) -> Path:
+    """Validate the inputs and publish the selected backend's staged model."""
+    if target == "isaac":
+        from asset_converter.isaac import convert_into
+    elif target == "gazebo":
+        from asset_converter.gazebo import convert_into
+    else:
+        raise ConvertError(f"unknown conversion target: {target!r}")
+
     urdf = Path(urdf_path).resolve()
     out = Path(out_dir).resolve()
     # Raises PreflightError (unwrapped) before the converter can silently
@@ -143,28 +103,8 @@ def convert_urdf(
         umask = os.umask(0)
         os.umask(umask)
         stage.chmod(0o777 & ~umask)
-        rel = _convert_into(urdf, stage, packages, contact, drives, sensor_list)
+        rel = convert_into(urdf, stage, packages, contact, drives, sensor_list)
         _publish(stage, out)
     finally:
         shutil.rmtree(stage, ignore_errors=True)
     return out / rel
-
-
-def _convert_into(urdf, stage, packages, contact, drives, sensor_list) -> Path:
-    """Convert and post-process inside ``stage``; returns the usda path
-    relative to it."""
-    converter = Converter(ros_packages=_ros_packages(packages, urdf.parent))
-    try:
-        asset = converter.convert(str(urdf), str(stage))
-    except (ValueError, Tf.ErrorException) as e:
-        raise ConvertError(f"cannot convert {urdf}: {e}") from e
-    usd_path = Path(asset.path)
-    if not usd_path.is_absolute():
-        usd_path = stage / usd_path
-    _check_meshes(urdf, usd_path)
-    apply_world_link_rule(urdf, usd_path)
-    apply_drives(usd_path, actuation=drives)
-    apply_contact(usd_path, contact)
-    if sensor_list is not None:
-        apply_sensors(usd_path, sensor_list)
-    return usd_path.relative_to(stage)
