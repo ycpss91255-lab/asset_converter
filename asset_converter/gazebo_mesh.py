@@ -82,7 +82,8 @@ def _use_default_namespaces(element: ET.Element, inherited: str = "") -> None:
     if namespace != inherited:
         element.set("xmlns", namespace)
     for child in element:
-        _use_default_namespaces(child, namespace)
+        if isinstance(child.tag, str):
+            _use_default_namespaces(child, namespace)
 
 
 def _bundle_dae(source: Path, meshes: Path, packages: Mapping[str, Path]) -> str:
@@ -90,17 +91,21 @@ def _bundle_dae(source: Path, meshes: Path, packages: Mapping[str, Path]) -> str
     if destination.exists():
         return destination.name
 
-    tree = ET.parse(source)
+    # TreeBuilder retains comments inside the document element.
+    parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True))
+    tree = ET.parse(source, parser=parser)
     root = tree.getroot()
     namespace = root.tag.rpartition("}")[0].removeprefix("{")
     ns = {"": namespace}
     changed = False
     for init in root.iterfind("library_images/image/init_from", ns):
         # 1.4 stores the URI as text. In 1.5 only <ref> names an external file.
-        node = init.find("ref", ns) if len(init) else init
+        node = init.find("ref", ns) if any(isinstance(child.tag, str) for child in init) else init
         if node is None:
             continue
-        reference = (node.text or "").strip()
+        # A comment can split the URI between the element text and comment tails.
+        comments = [child for child in node if child.tag is ET.Comment]
+        reference = ((node.text or "") + "".join(child.tail or "" for child in comments)).strip()
         if not reference or reference.startswith(("#", "data:")):
             continue
         uri = urlsplit(reference)
@@ -112,6 +117,8 @@ def _bundle_dae(source: Path, meshes: Path, packages: Mapping[str, Path]) -> str
                 raise ConvertError(f"cannot bundle texture in {source}: {problem}")
         name = _copy_asset(texture, meshes)
         node.text = urlunsplit(("", "", quote(name), uri.query, uri.fragment))
+        for comment in comments:
+            comment.tail = None
         changed = True
 
     if changed:
