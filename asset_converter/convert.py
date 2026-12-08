@@ -109,8 +109,12 @@ def convert_model(
         if target == "gazebo":
             raise ConvertError(str(exc)) from exc
         raise
+    backend_contact = contact
     if contact is not None:
-        load_contact(contact)  # fail on a bad file before converting
+        if target == "gazebo":
+            backend_contact = load_contact(contact, urdf=urdf)
+        else:
+            load_contact(contact)  # fail on a bad file before converting
     drives = load_actuation(actuation, urdf) if actuation is not None else None
     sensor_list = None
     if sensors is not None:
@@ -126,7 +130,7 @@ def convert_model(
         os.umask(umask)
         stage.chmod(0o777 & ~umask)
         report = LossReport(target=target)
-        rel = convert_into(urdf, stage, packages, contact, drives, sensor_list, report)
+        rel = convert_into(urdf, stage, packages, backend_contact, drives, sensor_list, report)
         loss_count = report.emit()
         if strict and loss_count:
             raise ConvertError(f"strict conversion failed (reported losses: {loss_count})")
