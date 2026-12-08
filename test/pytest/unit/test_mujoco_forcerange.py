@@ -56,12 +56,7 @@ def _urdf(tmp_path, effort):
     return urdf
 
 
-@pytest.fixture(params=[
-    ("position", "kp_Nm_rad = 7.5\nkd_Nms_rad = 0.0"),
-    ("velocity", "kv_Nms_rad = 2.25"),
-], ids=["position", "velocity"])
-def actuation(tmp_path, request):
-    mode, gains = request.param
+def _actuation(tmp_path, mode, gains=""):
     actuation = tmp_path / "actuation.toml"
     actuation.write_text(
         'schema_version = "1.0"\n'
@@ -69,6 +64,32 @@ def actuation(tmp_path, request):
         f'[[joint]]\njoint = "elbow"\nmode = "{mode}"\n{gains}\n'
     )
     return actuation
+
+
+@pytest.fixture(params=[
+    ("position", "kp_Nm_rad = 7.5\nkd_Nms_rad = 0.0"),
+    ("velocity", "kv_Nms_rad = 2.25"),
+    ("effort", ""),
+], ids=["position", "velocity", "effort"])
+def actuation(tmp_path, request):
+    return _actuation(tmp_path, *request.param)
+
+
+@pytest.mark.parametrize("effort", [7.5, None, 0], ids=["limited", "missing", "zero"])
+def test_effort_motor_uses_unit_gear_and_urdf_control_range(tmp_path, load_mjcf, effort):
+    path = mujoco.convert_urdf(_urdf(tmp_path, effort), tmp_path / "out",
+                               actuation=_actuation(tmp_path, "effort"))
+    motor = ET.parse(path).find("./actuator/motor[@joint='elbow']")
+    assert motor is not None
+    model = load_mjcf(path)
+    assert model.nu == 1
+    assert model.actuator_gear[0, 0] == 1
+    if effort:
+        assert model.actuator_ctrllimited[0]
+        assert model.actuator_ctrlrange[0] == pytest.approx((-effort, effort))
+    else:
+        assert not model.actuator_ctrllimited[0]
+        assert "ctrlrange" not in motor.attrib
 
 
 @pytest.mark.parametrize("effort", [12, None, 0], ids=["limited", "missing", "zero"])
