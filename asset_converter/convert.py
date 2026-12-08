@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Mapping
 
-from asset_converter.contact import load_contact
+from asset_converter.contact import load_model_contact
 from asset_converter.frontends.actuation import load_actuation
 from asset_converter.frontends.sensors import load_sensors
 from asset_converter.ir.model import Drive
@@ -138,12 +138,7 @@ def convert_model(
         if target == "gazebo":
             raise ConvertError(str(exc)) from exc
         raise
-    backend_contact = contact
-    if contact is not None:
-        if target == "gazebo":
-            backend_contact = load_contact(contact, urdf=urdf)
-        else:
-            load_contact(contact)  # fail on a bad file before converting
+    backend_contact = load_model_contact(contact, robot)
     drives = load_actuation(actuation, urdf) if actuation is not None else None
     check_joint_values(robot, drives)
     sensor_list = None

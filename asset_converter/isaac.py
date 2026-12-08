@@ -24,6 +24,8 @@ from typing import Mapping
 from urdf_usd_converter import Converter
 from pxr import Tf, Usd, UsdGeom
 
+from asset_converter.collision_usd import apply_mesh_approximations
+from asset_converter.contact import load_model_contact
 from asset_converter.contact_usd import apply_contact
 from asset_converter.convert import ConvertError
 from asset_converter.drive import apply_drives
@@ -130,7 +132,9 @@ def convert_into(urdf, stage, packages, contact, drives, sensor_list, report: Lo
     _check_meshes(urdf, usd_path)
     apply_world_link_rule(urdf, usd_path)
     apply_drives(usd_path, actuation=drives)
-    apply_contact(usd_path, contact)
+    contact = load_model_contact(contact, urdf)
+    apply_mesh_approximations(usd_path, contact.collisions)
+    apply_contact(usd_path, contact.friction)
     if sensor_list is not None:
         apply_sensors(usd_path, sensor_list)
         _register_depth_losses(report, sensor_list)

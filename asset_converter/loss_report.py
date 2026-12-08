@@ -12,7 +12,7 @@ class _Loss:
     # Sort by name and field first, including when multiple kinds share a name.
     name: str
     field: str
-    kind: Literal["joint", "sensor"]
+    kind: Literal["joint", "sensor", "collision"]
     status: Literal["unsupported", "approximated"]
     value: str
     reason: str
@@ -24,7 +24,7 @@ class LossReport:
         self._losses: list[_Loss] = []
 
     def register(
-        self, *, kind: Literal["joint", "sensor"], name: str, field: str,
+        self, *, kind: Literal["joint", "sensor", "collision"], name: str, field: str,
         value: object, status: Literal["unsupported", "approximated"], reason: str,
     ) -> None:
         self._losses.append(_Loss(name, field, kind, status, str(value), reason))

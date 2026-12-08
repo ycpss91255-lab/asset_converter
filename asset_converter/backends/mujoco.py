@@ -13,7 +13,8 @@ from typing import Mapping
 
 import mujoco
 
-from asset_converter.contact import DEFAULT_FRICTION, ContactError, load_contact
+from asset_converter.collision_report import report_collision_losses
+from asset_converter.contact import DEFAULT_FRICTION, ContactError, load_model_contact
 from asset_converter.convert import ConvertError, check_joint_values
 from asset_converter.frontends.actuation import load_actuation
 from asset_converter.frontends.sensors import load_sensors
@@ -102,8 +103,7 @@ def _import_with_base_rule(robot: ET.Element, compiler: ET.Element) -> mujoco.Mj
     return spec
 
 
-def _apply_friction(spec: mujoco.MjSpec, contact: str | Path | None) -> None:
-    overrides = load_contact(contact) if contact is not None else {}
+def _apply_friction(spec: mujoco.MjSpec, overrides: Mapping[str, float]) -> None:
     unused = set(overrides)
     # MJCF geom friction order and defaults: sliding, torsional, rolling.
     # https://mujoco.readthedocs.io/en/stable/XMLreference.html#body-geom-friction
@@ -115,7 +115,7 @@ def _apply_friction(spec: mujoco.MjSpec, contact: str | Path | None) -> None:
                 geom.friction = (sliding, 0.005, 0.0001)
                 unused.discard(body.name)
     if unused:
-        raise ContactError(f"{contact}: no collision for link(s): {', '.join(sorted(unused))}")
+        raise ContactError(f"no imported collision for link(s): {', '.join(sorted(unused))}")
 
 
 def force_range_attrs(effort: float | None) -> dict[str, str]:
@@ -192,7 +192,7 @@ def _actuator_elements(robot: ET.Element, drives: Mapping[str, Drive]) -> list[E
 
 
 def _serialize_model(
-    spec: mujoco.MjSpec, actuator_elements: list[ET.Element], contact: str | Path | None,
+    spec: mujoco.MjSpec, actuator_elements: list[ET.Element], contact: Mapping[str, float],
 ) -> ET.Element:
     _apply_friction(spec, contact)
     model = ET.fromstring(spec.to_xml())
@@ -222,7 +222,7 @@ def _serialize_model(
 
 def _write_model(
     robot: ET.Element, stage: Path, filename: str, drives: Mapping[str, Drive],
-    contact: str | Path | None, sensors: tuple[Sensor, ...],
+    contact: Mapping[str, float], sensors: tuple[Sensor, ...],
 ) -> None:
     extension = robot.find("mujoco")
     if extension is None:
@@ -327,6 +327,9 @@ def convert_urdf(
     if sensors is not None:
         sensor_list = load_sensors(sensors, {link.get("name") for link in robot.findall("link")})
 
+    settings = load_model_contact(contact, robot)
+    report = _conversion_report(robot, sensor_list)
+    report_collision_losses(settings.collisions, report, urdf.parent, packages)
     filename = urdf.stem + ".xml"
     if urdf in (out / filename, out / _REPORT_FILENAME):
         raise ValueError(f"output would overwrite input URDF {urdf}")
@@ -336,12 +339,11 @@ def convert_urdf(
         stage.mkdir()
         _stage_meshes(robot, urdf.parent, packages or {}, stage / "meshes")
         try:
-            _write_model(robot, stage, filename, drives, contact, sensor_list)
+            _write_model(robot, stage, filename, drives, settings.friction, sensor_list)
         except ConvertError:
             raise
         except (mujoco.FatalError, ValueError) as e:
             raise ValueError(f"cannot convert {urdf}: {e}") from e
-        report = _conversion_report(robot, sensor_list)
         loss_count = report.emit()
         if strict and loss_count:
             raise ConvertError(f"strict conversion failed (reported losses: {loss_count})")
