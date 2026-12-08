@@ -73,7 +73,8 @@ def test_velocity_damping_torque_scales_with_kv(tmp_path, load_mjcf, kv):
 def test_effort_torque_accelerates_joint_and_armature(tmp_path, load_mjcf):
     model = _driven_model(tmp_path, load_mjcf, "effort", "[joint.extras]\narmature_kgm2 = 0.15")
     data = mujoco.MjData(model)
-    data.qfrc_applied[0] = 1  # N·m
+    assert model.nu == 1
+    data.ctrl[0] = 1  # N·m
     mujoco.mj_step(model, data)
     assert data.qacc[0] == pytest.approx(1 / (0.25 + 0.15))
 

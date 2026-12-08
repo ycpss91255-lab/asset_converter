@@ -78,12 +78,11 @@ def test_compiled_drive_keeps_per_radian_gain(
     assert model.actuator_biasprm[0, 2] == pytest.approx(-expected_kv)
 
 
-@pytest.mark.parametrize("mode", ["effort", "passive"])
-def test_drive_mode_emits_no_actuator(hinge_urdf, tmp_path, load_mjcf, mode):
+def test_passive_mode_emits_no_actuator(hinge_urdf, tmp_path, load_mjcf):
     actuation = tmp_path / "actuation.toml"
     actuation.write_text(
         'schema_version = "1.0"\n[[joint]]\njoint = "elbow"\n'
-        f'mode = "{mode}"\n'
+        'mode = "passive"\n'
     )
     path = convert_urdf(hinge_urdf, tmp_path / "out", actuation=actuation)
     assert ET.parse(path).find("./actuator/*") is None
