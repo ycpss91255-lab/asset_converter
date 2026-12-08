@@ -31,7 +31,6 @@ _NS = "omni:sensor:Core:"
 _EMITTER = _NS + "emitterState:s001:"
 _API = "OmniSensorGenericLidarCoreAPI"
 _ARRAYS = ("azimuthDeg", "elevationDeg", "channelId", "fireTimeNs")
-_ROTARY_TICK_RATE_HZ = 10.0
 
 
 class LidarError(ValueError):
@@ -81,22 +80,20 @@ def _author_lidar(stage, path, *, scan_type, azimuths_deg, elevations_deg,
 
     attr(_NS + "scanType", Sdf.ValueTypeNames.Token, scan_type)
     attr(_NS + "scanRateBaseHz", Sdf.ValueTypeNames.UInt, int(scan_rate_hz))
+    attr("omni:sensor:tickRate", Sdf.ValueTypeNames.Float, float(scan_rate_hz))
     attr(_NS + "patternFiringRateHz", Sdf.ValueTypeNames.UInt, int(firing_rate_hz))
     attr(_NS + "numberOfEmitters", Sdf.ValueTypeNames.UInt, n)
     attr(_NS + "numberOfChannels", Sdf.ValueTypeNames.UInt, n)
     attr(_NS + "nearRangeM", Sdf.ValueTypeNames.Float, float(range_min_m))
     attr(_NS + "farRangeM", Sdf.ValueTypeNames.Float, float(range_max_m))
     attr(_NS + "accumulateOutputs", Sdf.ValueTypeNames.Bool, True)
-    tick_rate = _ROTARY_TICK_RATE_HZ
     if scan_type == "SOLID_STATE":
-        tick_rate = float(scan_rate_hz)
         attr(_NS + "numLines", Sdf.ValueTypeNames.UInt, 1)
         attr(_NS + "numRaysPerLine", Sdf.ValueTypeNames.UIntArray, Vt.UIntArray([n]))
         attr(_NS + "maxReturns", Sdf.ValueTypeNames.UInt, 1)
         attr(_NS + "azimuthErrorStd", Sdf.ValueTypeNames.Float, 0.0)
         attr(_NS + "elevationErrorStd", Sdf.ValueTypeNames.Float, 0.0)
         attr(_EMITTER + "bank", Sdf.ValueTypeNames.UIntArray, Vt.UIntArray([0] * n))
-    attr("omni:sensor:tickRate", Sdf.ValueTypeNames.Float, tick_rate)
 
     attr(_EMITTER + "azimuthDeg", Sdf.ValueTypeNames.FloatArray,
          Vt.FloatArray([float(a) for a in azimuths_deg]))
