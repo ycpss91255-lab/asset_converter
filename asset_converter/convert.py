@@ -96,7 +96,7 @@ def convert_model(
     out = Path(out_dir).resolve()
     # Raises PreflightError (unwrapped) before the converter can silently
     # degrade; relative package paths resolve against the URDF dir.
-    check_urdf(urdf, packages)
+    check_urdf(urdf, packages, target=target)
     if contact is not None:
         load_contact(contact)  # fail on a bad file before converting
     drives = load_actuation(actuation, urdf) if actuation is not None else None
