@@ -13,6 +13,7 @@ from typing import Mapping
 
 import mujoco
 
+from asset_converter.backends.mujoco_sensors import check_sensors, write_optical_sensors
 from asset_converter.contact import DEFAULT_FRICTION, ContactError, load_contact
 from asset_converter.convert import ConvertError, check_joint_values
 from asset_converter.frontends.actuation import load_actuation
@@ -29,14 +30,7 @@ _REPORT_FILENAME = "conversion_report.json"
 
 def _conversion_report(robot: ET.Element, sensors: tuple[Sensor, ...]) -> LossReport:
     report = LossReport(target="mujoco")
-    reasons = {
-        "depth_camera": "MJCF does not represent per-camera clipping, depth range or update rate",
-        "3d_lidar": "no native MJCF sensor for a multi-channel 3D lidar scan",
-    }
-    for sensor in sensors:
-        if sensor.type in reasons:
-            report.register(kind="sensor", name=sensor.name, field="type", value=sensor.type,
-                            status="unsupported", reason=reasons[sensor.type])
+    check_sensors(sensors, report)
     for joint in robot.findall("joint"):
         limit = joint.find("limit")
         if limit is not None and "velocity" in limit.attrib:
@@ -243,6 +237,7 @@ def _write_model(
                 spec.add_sensor(name=f"{sensor.name}_{suffix}", type=kind,
                                 objtype=mujoco.mjtObj.mjOBJ_SITE, objname=site.name)
     model = _serialize_model(spec, actuator_elements, contact)
+    write_optical_sensors(model, sensors)
     _apply_joint_properties(model, robot, drives)
     # The MJCF writer rounds to six significant digits. Keep the imported
     # mass at full precision so reloading preserves the total URDF mass.
@@ -326,6 +321,7 @@ def convert_urdf(
     sensor_list = ()
     if sensors is not None:
         sensor_list = load_sensors(sensors, {link.get("name") for link in robot.findall("link")})
+    report = _conversion_report(robot, sensor_list)
 
     filename = urdf.stem + ".xml"
     if urdf in (out / filename, out / _REPORT_FILENAME):
@@ -341,7 +337,6 @@ def convert_urdf(
             raise
         except (mujoco.FatalError, ValueError) as e:
             raise ValueError(f"cannot convert {urdf}: {e}") from e
-        report = _conversion_report(robot, sensor_list)
         loss_count = report.emit()
         if strict and loss_count:
             raise ConvertError(f"strict conversion failed (reported losses: {loss_count})")
