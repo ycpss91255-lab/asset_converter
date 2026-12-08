@@ -6,7 +6,7 @@ from pathlib import Path
 from textwrap import dedent
 
 import pytest
-from pxr import Usd, UsdPhysics
+from pxr import Usd, UsdGeom, UsdPhysics
 
 from asset_converter.cli import main
 from asset_converter.convert import ConvertError, convert_urdf
@@ -39,68 +39,51 @@ def test_model_isaac_success(urdf, tmp_path, capsys):
     assert str(out / "r.usda") in capsys.readouterr().out
 
 
-def _isaac_depth_and_drive_args(urdf, out, depth_min, depth_max, armature=None):
+def _isaac_depth_and_drive_args(urdf, out):
     sensors = urdf.with_name("sensors.toml")
     sensors.write_text(
         'schema_version = "1.0"\n[[sensor]]\nname = "front"\ntype = "depth_camera"\n'
         'link = "base_link"\nupdate_rate_hz = 30\nwidth_px = 640\nheight_px = 480\n'
         'horizontal_fov_rad = 1.0\nclip_near_m = 0.1\nclip_far_m = 20.0\n'
-        f'depth_min_m = {depth_min}\ndepth_max_m = {depth_max}\n'
+        'depth_min_m = 0.25\ndepth_max_m = 7.5\n'
     )
     actuation = urdf.with_name("actuation.toml")
-    drive = ('schema_version = "1.0"\n[[joint]]\njoint = "rj"\nmode = "position"\n'
-             'kp_Nm_rad = 100\nkd_Nms_rad = 4\n')
-    if armature is not None:
-        drive += f"[joint.extras]\narmature_kgm2 = {armature}\n"
-    actuation.write_text(drive)
+    actuation.write_text(
+        'schema_version = "1.0"\n[[joint]]\njoint = "rj"\nmode = "position"\n'
+        'kp_Nm_rad = 100\nkd_Nms_rad = 4\n[joint.extras]\narmature_kgm2 = 0.012\n'
+    )
     return ["model", str(urdf), "--target", "isaac", "-o", str(out),
             "--sensors", str(sensors), "--actuation", str(actuation)]
 
 
-def _isaac_loss_lines(stderr):
-    return [line for line in stderr.splitlines() if line.startswith("conversion-loss:")]
-
-
-def _unsupported(field, value):
-    return (f"conversion-loss: target=isaac status=unsupported field={field} "
-            f"value={value} reason=no-official-usd-attribute")
-
-
-def test_isaac_reports_depth_and_armature_losses_without_changing_usd(urdf, tmp_path, capsys):
-    def convert(out, depth_min, depth_max, armature=None):
-        rc = main(_isaac_depth_and_drive_args(urdf, out, depth_min, depth_max, armature))
-        captured = capsys.readouterr()
-        assert rc == 0, captured.err
-        assert (out / "r.usda").is_file()
-        files = {p.relative_to(out): p.read_bytes() for p in out.rglob("*") if p.is_file()}
-        return files, _isaac_loss_lines(captured.err)
-
-    baseline, depth_losses = convert(tmp_path / "baseline", 0.5, 5.0)
-    actual, combined_losses = convert(tmp_path / "out", 0.25, 7.5, armature=0.012)
-    assert actual == baseline
-    assert depth_losses == [
-        _unsupported("sensor/front.depth_max_m", 5.0),
-        _unsupported("sensor/front.depth_min_m", 0.5),
-    ]
-    assert combined_losses == [
-        _unsupported("sensor/front.depth_max_m", 7.5),
-        _unsupported("sensor/front.depth_min_m", 0.25),
-        _unsupported("joint/rj.armature_kgm2", 0.012),
-    ]
-
-
-def test_isaac_strict_depth_and_armature_losses_leave_no_output(urdf, tmp_path, capsys):
+@pytest.mark.parametrize("strict", [False, True], ids=["normal", "strict"])
+def test_isaac_reports_only_depth_range_losses(urdf, tmp_path, capsys, strict):
     out = tmp_path / "out"
-    args = _isaac_depth_and_drive_args(urdf, out, 0.25, 7.5, armature=0.0)
+    args = _isaac_depth_and_drive_args(urdf, out)
     inputs = set(tmp_path.iterdir())
-    rc = main([*args, "--strict"])
+    rc = main([*args, "--strict"] if strict else args)
     captured = capsys.readouterr()
-    assert rc == 1, captured.err
-    assert set(tmp_path.iterdir()) == inputs
-    assert _isaac_loss_lines(captured.err) == [
-        _unsupported("sensor/front.depth_max_m", 7.5),
-        _unsupported("sensor/front.depth_min_m", 0.25),
-        _unsupported("joint/rj.armature_kgm2", 0.0),
+    if strict:
+        assert rc == 1, captured.err
+        assert set(tmp_path.iterdir()) == inputs
+    else:
+        assert rc == 0, captured.err
+        stage = Usd.Stage.Open(str(out / "r.usda"))
+        camera, = [p for p in stage.Traverse() if p.IsA(UsdGeom.Camera)]
+        clipping = UsdGeom.Camera(camera).GetClippingRangeAttr().Get()
+        assert tuple(clipping) == pytest.approx((0.1, 20.0))
+        for prim in stage.Traverse():
+            for name in ("minDistance", "maxDistance"):
+                attr = prim.GetAttribute(f"omni:rtx:post:depthSensor:{name}")
+                assert not (attr and attr.HasAuthoredValueOpinion())
+
+    losses = [line for line in captured.err.splitlines() if line.startswith("conversion-loss:")]
+    reason = ("depthSensor:min/maxDistance is disparity post-processing and has no effect "
+              "on ideal depth; clippingRange is render clipping")
+    assert losses == [
+        f"conversion-loss: target=isaac status=unsupported field=sensor/front.depth_{field}_m "
+        f"value={value} reason={reason}"
+        for field, value in [("max", 7.5), ("min", 0.25)]
     ]
 
 
@@ -161,7 +144,7 @@ def test_strict_loss_raises_convert_error_and_preserves_output(urdf, tmp_path,
     assert model.read_bytes() == b"original model\n"
 
 
-def test_model_strict_without_losses_preserves_isaac_bytes(urdf, tmp_path, capsys):
+def test_isaac_without_armature_or_depth_range_preserves_usd_bytes(urdf, tmp_path, capsys):
     def convert_and_read(out, *flags):
         rc = main(["model", str(urdf), "--target", "isaac", "-o", str(out), *flags])
         captured = capsys.readouterr()
@@ -170,8 +153,12 @@ def test_model_strict_without_losses_preserves_isaac_bytes(urdf, tmp_path, capsy
         assert (out / "r.usda").is_file()
         return {p.relative_to(out): p.read_bytes() for p in out.rglob("*") if p.is_file()}
 
+    # With this URDF's zero gains, an explicit effort drive matches the default drive.
+    actuation = tmp_path / "actuation.toml"
+    actuation.write_text('schema_version = "1.0"\n[[joint]]\njoint = "rj"\nmode = "effort"\n')
     default = convert_and_read(tmp_path / "default")
-    assert convert_and_read(tmp_path / "strict", "--strict") == default
+    configured = convert_and_read(tmp_path / "strict", "--strict", "--actuation", str(actuation))
+    assert configured == default
 
 
 def test_model_with_actuation_toml(urdf, tmp_path):

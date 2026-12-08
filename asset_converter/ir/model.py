@@ -163,8 +163,9 @@ class Drive:
     """Per-joint drive, as in sim_asset config/actuation.toml (SI, per rad).
 
     Rotational units; prismatic joints read them as the linear equivalent
-    (N*m -> N, /rad -> /m). Limits and damping come from the URDF, and
-    armature lives in the free ``extras`` block, so neither is a field here.
+    (N*m -> N, /rad -> /m). Limits and damping come from the URDF. Isaac
+    writes ``extras["armature_kgm2"]`` as ``physxJoint:armature`` in kg*m²
+    for rotational joints and kg for prismatic joints.
 
     - velocity: ``kv_Nms_rad`` > 0 required; no kp / kd.
     - position: ``kp_Nm_rad`` > 0 and ``kd_Nms_rad`` >= 0 required; no kv.
