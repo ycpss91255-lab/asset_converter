@@ -20,9 +20,15 @@ permissions:
 
 jobs:
   call-docker-build:
+    strategy:
+      fail-fast: false
+      matrix:
+        gz_distro: [harmonic, ionic]
     uses: ycpss91255-lab/base/.github/workflows/build-worker.yaml@v0.43.0-rc9
     with:
       image_name: asset_converter
+      build_args: GZ_DISTRO=${{ matrix.gz_distro }}
+      cache_variant: ${{ matrix.gz_distro }}
       # CLI tool, no runtime image: the Dockerfile has no runtime stage.
       build_runtime: false
       # merge_group 事件沒有 head repo 資訊；merge queue 只有 maintainer 能排入，

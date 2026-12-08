@@ -81,10 +81,10 @@ def test_bad_urdf_preserves_previous_model(gazebo_model, tmp_path, defect):
     if defect == "missing-inertial":
         mount = tree.find("link[@name='mount']")
         mount.remove(mount.find("inertial"))
-        diagnostic = r"\bmount\b"
+        diagnostic = r"\bmount\b.*<inertial>"
     else:
         tree.find("joint[@name='elbow']/child").set("link", "unknown_child")
-        diagnostic = "(?i)gz|parse|urdf|unknown_child"
+        diagnostic = r"\bunknown_child\b"
     tree.write(gazebo_model)
 
     out = tmp_path / "models"
@@ -99,20 +99,23 @@ def test_bad_urdf_preserves_previous_model(gazebo_model, tmp_path, defect):
     assert set(tmp_path.iterdir()) == {gazebo_model, out}
 
 
-@pytest.mark.parametrize(("stdout", "stderr", "status"), [
-    pytest.param(None, "\x1b[1;31mError [parser_urdf.cc:42]\x1b[0m invalid axis", 0, id="error"),
-    pytest.param(None, "\x1b[33mWarning\x1b[0m: ignored joint data", 0, id="warning"),
-    pytest.param(None, "", 1, id="nonzero"),
-    pytest.param("", "", 0, id="empty"),
-    pytest.param("<sdf", "", 0, id="malformed"),
-    pytest.param("<robot><model><link/></model></robot>", "", 0, id="wrong-root"),
-    pytest.param("<sdf version='1.11'/>", "", 0, id="no-model"),
-    pytest.param("<sdf version='1.11'><model name='a'/></sdf>", "", 0, id="no-link"),
+@pytest.mark.parametrize(("stdout", "stderr", "status", "diagnostic"), [
+    pytest.param(None, "\x1b[1;31mError [parser_urdf.cc:42]\x1b[0m invalid axis", 0,
+                 "invalid axis", id="error"),
+    pytest.param(None, "\x1b[33mWarning\x1b[0m: ignored joint data", 0,
+                 "ignored joint data", id="warning"),
+    pytest.param(None, "", 1, "exit code 1", id="nonzero"),
+    pytest.param("", "", 0, "invalid XML", id="empty"),
+    pytest.param("<sdf", "", 0, "invalid XML", id="malformed"),
+    pytest.param("<robot version='1.11'><model name='a'><link name='b'/></model></robot>",
+                 "", 0, "versioned <sdf> root", id="wrong-root"),
+    pytest.param("<sdf version='1.11'/>", "", 0, "single model", id="no-model"),
+    pytest.param("<sdf version='1.11'><model name='a'/></sdf>", "", 0, "at least one link", id="no-link"),
     pytest.param("<sdf version='1.11'><model name='a'><link name='a'/></model>"
-                 "<model name='b'><link name='b'/></model></sdf>", "", 0, id="two-models"),
+                 "<model name='b'><link name='b'/></model></sdf>", "", 0, "single model", id="two-models"),
 ])
 def test_parser_failure_leaves_no_output(
-    gazebo_model, tmp_path, monkeypatch, stdout, stderr, status,
+    gazebo_model, tmp_path, monkeypatch, stdout, stderr, status, diagnostic,
 ):
     # Keep stdout valid when isolating the status and stderr checks.
     if stdout is None:
@@ -135,13 +138,40 @@ def test_parser_failure_leaves_no_output(
     gz.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path))
     out = tmp_path / "models"
-    with pytest.raises(ConvertError) as exc:
+    with pytest.raises(ConvertError, match=diagnostic) as exc:
         convert_model("gazebo", gazebo_model, out)
     assert invocation.is_file(), "expected gz sdf -p to process the URDF"
     assert invocation.read_text() != str(gazebo_model.resolve())
     message = str(exc.value)
     assert len(message.splitlines()) == 1 and "\x1b" not in message
-    if stderr:
-        assert stderr.split("\x1b[0m")[-1].lstrip(": ") in message
     assert not out.exists()
     assert set(tmp_path.iterdir()) == {gazebo_model, gz, invocation}
+
+
+@pytest.mark.parametrize(("status", "stdout", "stderr", "diagnostic"), [
+    pytest.param(7, b"Valid.\n", b"", r"gz sdf -k.*exit code 7", id="nonzero"),
+    pytest.param(0, b"Valid.\n", b"Warning: unknown element <servo_gain>\n",
+                 r"gz sdf -k.*<servo_gain>", id="warning"),
+    pytest.param(0, b"", b"", r"gz sdf -k.*model\.sdf", id="missing-valid"),
+    pytest.param(0, b"Not Valid.\n", b"", r"gz sdf -k.*model\.sdf", id="partial-valid"),
+])
+def test_validator_failure_preserves_previous_model(
+    gazebo_model, tmp_path, monkeypatch, status, stdout, stderr, diagnostic,
+):
+    run = subprocess.run
+
+    def fail_validation(args, **kwargs):
+        if args[:3] == ["gz", "sdf", "-k"]:
+            assert args[3].name == "model.sdf" and args[3].is_file()
+            return subprocess.CompletedProcess(args, status, stdout, stderr)
+        return run(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", fail_validation)
+    out = tmp_path / "models"
+    previous = out / "arm" / "model.sdf"
+    previous.parent.mkdir(parents=True)
+    previous.write_text("previous model")
+    with pytest.raises(ConvertError, match=diagnostic):
+        convert_model("gazebo", gazebo_model, out)
+    assert previous.read_text() == "previous model"
+    assert set(out.rglob("*")) == {previous.parent, previous}
