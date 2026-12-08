@@ -164,7 +164,9 @@ class Drive:
 
     Rotational units; prismatic joints read them as the linear equivalent
     (N*m -> N, /rad -> /m). Limits and damping come from the URDF, and
-    backend-specific values such as armature live in the free ``extras`` block.
+    backend-specific values live in the free ``extras`` block. Isaac
+    writes ``extras["armature_kgm2"]`` as ``physxJoint:armature`` in kg*m²
+    for rotational joints and kg for prismatic joints.
 
     - velocity: ``kv_Nms_rad`` > 0 required; no kp / kd.
     - position: ``kp_Nm_rad`` > 0 and ``kd_Nms_rad`` >= 0 required; no kv.
@@ -175,7 +177,8 @@ class Drive:
     kv_Nms_rad: float = None  # N*m*s/rad or N*s/m
     kp_Nm_rad: float = None  # N*m/rad or N/m
     kd_Nms_rad: float = None  # N*m*s/rad or N*s/m
-    extras: dict = field(default_factory=dict, hash=False)
+    # Extras carry source metadata; drive equality still describes mode and gains.
+    extras: dict = field(default_factory=dict, compare=False, hash=False)
 
     def __post_init__(self):
         if self.mode not in DRIVE_MODES:

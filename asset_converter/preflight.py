@@ -63,13 +63,13 @@ def resolve_mesh_uri(
     return None, f"unsupported URI scheme '{scheme}': {uri}"
 
 
-def _mtllibs(obj: Path) -> list[str]:
-    names: list[str] = []
-    with obj.open("r", errors="replace") as f:
-        for line in f:
-            if line.startswith("mtllib"):
-                names.extend(line.split()[1:])
-    return names
+def obj_material_libraries(line: str) -> list[str]:
+    """Return the library names from an OBJ mtllib statement."""
+    if line.lstrip().startswith("mtllib"):
+        keyword, *names = line.partition("#")[0].split()
+        if keyword == "mtllib":
+            return names
+    return []
 
 
 def check_urdf(
@@ -111,8 +111,10 @@ def check_urdf(
             problems.append(f"mesh file not found: {uri} ({path})")
             continue
         if ext == ".obj":
-            for mtl in _mtllibs(path):
-                if not (path.parent / mtl).is_file():
-                    problems.append(f"mtllib '{mtl}' missing for OBJ: {uri}")
+            with path.open(errors="surrogateescape") as obj:
+                for line in obj:
+                    for mtl in obj_material_libraries(line):
+                        if not (path.parent / mtl).is_file():
+                            problems.append(f"mtllib '{mtl}' missing for OBJ: {uri}")
     if problems:
         raise PreflightError(problems)
