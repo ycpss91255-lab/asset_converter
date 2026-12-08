@@ -47,6 +47,7 @@ def convert_urdf(
     actuation: str | Path | None = None,
     sensors: str | Path | None = None,
     *,
+    variants: str | Path | None = None,
     strict: bool = False,
 ) -> Path:
     """Convert a URDF and post-process it. Returns the root usda path.
@@ -61,6 +62,8 @@ def convert_urdf(
     ``sensors`` is an optional config/sensors.toml; its sensors are authored
     under their links (SensorsError, before any output, if the file is bad).
 
+    ``variants`` is an optional color variant TOML for the Isaac root USD.
+
     With ``strict=True``, any reported conversion loss raises ConvertError
     before the staged output is published.
 
@@ -69,7 +72,8 @@ def convert_urdf(
     ``out_dir`` are never deleted (same-named ones are overwritten on success).
     """
     return convert_model(
-        "isaac", urdf_path, out_dir, packages, contact, actuation, sensors, strict=strict,
+        "isaac", urdf_path, out_dir, packages, contact, actuation, sensors,
+        variants=variants, strict=strict,
     )
 
 
@@ -82,9 +86,12 @@ def convert_model(
     actuation: str | Path | None = None,
     sensors: str | Path | None = None,
     *,
+    variants: str | Path | None = None,
     strict: bool = False,
 ) -> Path:
     """Validate the inputs and publish the selected backend's staged model."""
+    if variants is not None and target != "isaac":
+        raise ConvertError("--variants requires --target isaac")
     if target == "isaac":
         from asset_converter.isaac import convert_into
     elif target == "gazebo":
@@ -118,6 +125,9 @@ def convert_model(
         loss_count = report.emit()
         if strict and loss_count:
             raise ConvertError(f"strict conversion failed (reported losses: {loss_count})")
+        if variants is not None:
+            from asset_converter.color_variants import apply_color_variants
+            apply_color_variants(stage / rel, urdf, variants)
         _publish(stage, out)
     finally:
         shutil.rmtree(stage, ignore_errors=True)
