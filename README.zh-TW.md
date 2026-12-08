@@ -69,6 +69,8 @@ bindings = [{ link = "deck", material = "enamel" }]
 
 建議地面使用 `UsdGeom.Plane`、零厚度的 `UsdGeom.Mesh` 平面，或半厚度至少為 0.25 m 的 `Cube`。若場景只能使用薄 `Cube` 地面，請啟用執行階段設定 `/physics/collisionApproximateCylinders=true`。
 
+轉換器將 URDF 的 `continuous` 關節匯出為旋轉關節，不設定有限的角度上下限。關節可以連續轉動多圈，但 PhysX 會將回報的角度折回到 ±2π 弧度範圍內。
+
 ## Isaac USD 輸出結構
 
 請開啟 `OUT/<機器人名稱>.usda`，搬移時一併保留同層的 `Payload/` 目錄。根圖層透過 payload 載入 `Payload/Contents.usda`，沿用 urdf-usd-converter 0.4.0 的原生分層。[結構決議與輸出範例](https://github.com/ycpss91255-lab/asset_converter/issues/80#issuecomment-7526724900)
