@@ -1,5 +1,16 @@
+import shutil
+from pathlib import Path
+
 import mujoco
 import pytest
+
+
+@pytest.fixture
+def gazebo_model(tmp_path):
+    fixture = Path(__file__).parent / "fixtures" / "gazebo" / "arm.urdf"
+    urdf = tmp_path / fixture.name
+    shutil.copyfile(fixture, urdf)
+    return urdf
 
 
 @pytest.fixture
