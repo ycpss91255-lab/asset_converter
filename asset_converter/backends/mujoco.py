@@ -17,6 +17,7 @@ from asset_converter.contact import load_contact
 from asset_converter.frontends.actuation import load_actuation
 from asset_converter.frontends.sensors import load_sensors
 from asset_converter.preflight import PreflightError, check_urdf, resolve_mesh_uri
+from asset_converter.world_link import urdf_has_world_link
 
 
 def _stage_meshes(
@@ -38,6 +39,20 @@ def _stage_meshes(
         mesh.set("filename", names[path])
 
 
+def _import_with_base_rule(robot: ET.Element, compiler: ET.Element) -> mujoco.MjSpec:
+    anchored = urdf_has_world_link(robot)
+    # Use only URDF inertials, including on links welded to another body.
+    compiler.attrib.update(balanceinertia="false", boundmass="0", boundinertia="0",
+                           inertiafromgeom="false", settotalmass="-1")
+    spec = mujoco.MjSpec.from_string(ET.tostring(robot, encoding="unicode"))
+    if not anchored:
+        roots = spec.worldbody.bodies
+        if len(roots) != 1:
+            raise ValueError("expected a single URDF root link for the floating base")
+        roots[0].add_freejoint()
+    return spec
+
+
 def _write_model(robot: ET.Element, stage: Path, filename: str) -> None:
     extension = robot.find("mujoco")
     if extension is None:
@@ -47,14 +62,20 @@ def _write_model(robot: ET.Element, stage: Path, filename: str) -> None:
         compiler = ET.SubElement(extension, "compiler")
     compiler.attrib.update(discardvisual="false", fusestatic="false",
                            meshdir=str(stage / "meshes"))
-    spec = mujoco.MjSpec.from_string(ET.tostring(robot, encoding="unicode"))
+    spec = _import_with_base_rule(robot, compiler)
     model = ET.fromstring(spec.to_xml())
+    # The MJCF writer rounds to six significant digits. Keep the imported
+    # mass at full precision so reloading preserves the total URDF mass.
+    for body in model.iterfind("./worldbody//body"):
+        inertial = body.find("inertial")
+        if inertial is not None:
+            inertial.set("mass", str(spec.body(body.attrib["name"]).mass))
     # from_string has no source directory. Once serialized, the same assets
     # resolve relative to the MJCF, including after moving the output tree.
     model_compiler = model.find("compiler")
     if model_compiler is None:
         model_compiler = ET.SubElement(model, "compiler")
-    model_compiler.set("meshdir", "meshes")
+    model_compiler.attrib.update(meshdir="meshes", inertiafromgeom="false")
     xml = stage / filename
     ET.ElementTree(model).write(xml, encoding="utf-8")
     mujoco.MjModel.from_xml_path(str(xml))

@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from pxr import Usd, UsdPhysics
+if TYPE_CHECKING:
+    from pxr import Usd
 
 WORLD_LINK_NAME = "world"
 _FORBIDDEN_CHILDREN = ("inertial", "visual", "collision")
@@ -25,15 +27,18 @@ class WorldLinkError(ValueError):
     """The URDF violates the world link rules."""
 
 
-def urdf_has_world_link(urdf_path: str | Path) -> bool:
-    """Return True if the URDF declares a link named ``world``.
+def urdf_has_world_link(urdf_path: str | Path | ET.Element) -> bool:
+    """Return True if the URDF file or parsed root declares a link named ``world``.
 
     Raises WorldLinkError if that link has inertial/visual/collision elements.
     """
-    try:
-        root = ET.parse(str(urdf_path)).getroot()
-    except ET.ParseError as e:
-        raise WorldLinkError(f"cannot parse URDF {urdf_path}: {e}") from e
+    if isinstance(urdf_path, ET.Element):
+        root = urdf_path
+    else:
+        try:
+            root = ET.parse(urdf_path).getroot()
+        except ET.ParseError as e:
+            raise WorldLinkError(f"cannot parse URDF {urdf_path}: {e}") from e
 
     found = False
     for link in root.iter("link"):
@@ -58,6 +63,8 @@ def find_synthetic_root_joint(stage: Usd.Stage) -> Usd.Prim | None:
     after the URDF joint, so the name is not checked. A real fixed joint
     between two links has a link as body0, so it is not matched.
     """
+    from pxr import UsdPhysics
+
     default = stage.GetDefaultPrim()
     if not default or default.HasAPI(UsdPhysics.RigidBodyAPI):
         return None
@@ -90,6 +97,8 @@ def apply_world_link_rule(urdf_path: str | Path, usd_path: str | Path) -> bool:
 
     Returns True if ``root_joint`` was removed (floating base).
     """
+    from pxr import Usd
+
     has_world = urdf_has_world_link(urdf_path)
     stage = Usd.Stage.Open(str(usd_path))
     if stage is None:

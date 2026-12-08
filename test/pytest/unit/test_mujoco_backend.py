@@ -9,8 +9,15 @@ from asset_converter.cli import main
 
 
 _ROBOT = """<robot name="arm">
-  <link name="base"/>
+  <link name="base">
+    <inertial><mass value="2.5"/>
+      <inertia ixx="0.5" iyy="0.5" izz="0.5" ixy="0" ixz="0" iyz="0"/>
+    </inertial>
+  </link>
   <link name="forearm">
+    <inertial><mass value="1.25"/>
+      <inertia ixx="0.1" iyy="0.1" izz="0.1" ixy="0" ixz="0" iyz="0"/>
+    </inertial>
     <collision><geometry><box size="0.1 0.2 0.3"/></geometry></collision>
   </link>
   <link name="marker">
@@ -40,6 +47,15 @@ def _toml(folder, name, tables):
     return str(path)
 
 
+def _anchor_to_world(robot):
+    world = ET.Element("link", name="world")
+    robot.insert(0, world)
+    anchor = ET.SubElement(robot, "joint", name="anchor", type="fixed")
+    ET.SubElement(anchor, "parent", link="world")
+    ET.SubElement(anchor, "child", link="base")
+    return world
+
+
 def test_cli_preserves_fixed_links_and_visuals(tmp_path, load_mjcf, count):
     urdf = tmp_path / "arm.urdf"
     urdf.write_text(_ROBOT)
@@ -66,8 +82,8 @@ def test_cli_preserves_fixed_links_and_visuals(tmp_path, load_mjcf, count):
     assert [model.body(i).name for i in range(model.nbody)] == [
         "world", "base", "forearm", "marker",
     ]
-    assert count(model, "joint") == 1
-    assert model.joint(0).name == "elbow"
+    assert count(model, "joint") == 2
+    assert model.joint("elbow").type[0] == mujoco.mjtJoint.mjJNT_HINGE
     assert model.ngeom == 2
     marker = model.body("marker")
     assert marker.geomnum[0] == 1
@@ -75,6 +91,60 @@ def test_cli_preserves_fixed_links_and_visuals(tmp_path, load_mjcf, count):
     assert count(model, "actuator") == count(model, "sensor") == 0
     collision = model.body("forearm").geomadr[0]
     assert model.geom_friction[collision] == pytest.approx(default.geom_friction[0])
+
+
+@pytest.mark.parametrize("anchored", [False, True], ids=["floating", "fixed"])
+def test_world_link_selects_base_joint_and_preserves_mass(tmp_path, load_mjcf, anchored):
+    robot = ET.fromstring(_ROBOT)
+    if anchored:
+        _anchor_to_world(robot)
+    # Source compiler options must not inflate the URDF masses or moments.
+    ET.SubElement(ET.SubElement(robot, "mujoco"), "compiler",
+                  boundmass="4", boundinertia="1")
+    urdf = tmp_path / "arm.urdf"
+    ET.ElementTree(robot).write(urdf)
+    out = tmp_path / "out"
+    assert main(_args(urdf, out)) == 0
+    model = load_mjcf(out / "arm.xml")
+
+    base = model.body("base").id
+    free_bodies = [model.jnt_bodyid[j] for j in range(model.njnt)
+                   if model.jnt_type[j] == mujoco.mjtJoint.mjJNT_FREE]
+    assert free_bodies == ([] if anchored else [base])
+    assert model.njnt == (1 if anchored else 2)
+    assert model.joint("elbow").type[0] == mujoco.mjtJoint.mjJNT_HINGE
+    assert model.body_weldid[base] == (0 if anchored else base)
+    expected_mass = sum(float(mass.attrib["value"])
+                        for mass in robot.findall("link/inertial/mass"))
+    assert model.body_mass.sum() == pytest.approx(expected_mass, rel=0, abs=1e-9)
+    assert model.body("forearm").inertia == pytest.approx([0.1, 0.1, 0.1])
+
+
+@pytest.mark.parametrize("element", ["inertial", "visual", "collision"])
+def test_mujoco_rejects_nonempty_world_link(tmp_path, capsys, element):
+    robot = ET.fromstring(_ROBOT)
+    _anchor_to_world(robot).append(robot.find(f"link/{element}"))
+    urdf = tmp_path / "arm.urdf"
+    ET.ElementTree(robot).write(urdf)
+    out = tmp_path / "out"
+    assert main(_args(urdf, out)) == 1
+    error = capsys.readouterr().err
+    assert f"'world' link must be empty, found: {element}" in error
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("request_balance", [False, True], ids=["default", "balance-requested"])
+def test_mujoco_rejects_inertia_triangle_violation(tmp_path, capsys, request_balance):
+    robot = ET.fromstring(_ROBOT)
+    robot.find("link[@name='forearm']/inertial/inertia").set("izz", "0.3")
+    if request_balance:
+        ET.SubElement(ET.SubElement(robot, "mujoco"), "compiler", balanceinertia="true")
+    urdf = tmp_path / "arm.urdf"
+    ET.ElementTree(robot).write(urdf)
+    out = tmp_path / "out"
+    assert main(_args(urdf, out)) == 1
+    assert "inertia" in capsys.readouterr().err.lower()
+    assert not out.exists()
 
 
 def test_backend_imports_without_pxr():
