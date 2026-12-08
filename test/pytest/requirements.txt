@@ -1,3 +1,4 @@
 # Test-only dependencies (installed in the Dockerfile devel-test stage, on
 # top of the runtime deps from the repo-root requirements.txt).
 pytest>=8,<9
+mujoco==3.3.7
