@@ -84,6 +84,8 @@ def test_postprocess_failure_preserves_output(tmp_path, monkeypatch, existing, o
 def test_publish_conflict_preserves_existing_model(gazebo_model, tmp_path):
     out = tmp_path / "models"
     model = out / "arm"
+    actuation = tmp_path / "actuation.toml"
+    actuation.write_text('schema_version = "1.0"\n[[joint]]\njoint = "elbow"\nmode = "effort"\n')
     # The destination is an occupied directory. Moving the new model.sdf
     # into it would also collide with an existing file inside.
     conflict = model / "model.sdf"
@@ -93,5 +95,13 @@ def test_publish_conflict_preserves_existing_model(gazebo_model, tmp_path):
     before = _snapshot(out)
 
     with pytest.raises((OSError, ConvertError), match=r"model\.sdf"):
-        convert_model("gazebo", gazebo_model, out)
+        convert_model("gazebo", gazebo_model, out, actuation=actuation)
     assert _snapshot(out) == before
+
+    # Move the user's directory aside and retry the same publication.
+    conflict.rename(model / "saved")
+    product = convert_model("gazebo", gazebo_model, out, actuation=actuation)
+    assert product == model / "model.sdf"
+    plugin = ET.parse(product).find("model/plugin[@name='gz::sim::systems::ApplyJointForce']")
+    assert plugin is not None and plugin.findtext("joint_name") == "elbow"
+    assert (model / "saved" / "model.sdf").read_bytes() == b"user file"
