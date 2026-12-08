@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 
 from asset_converter.convert import ConvertError, convert_model
+from asset_converter.gazebo_sensors import preserve_sensor_mounts
+from asset_converter.ir.model import Sensor
 
 
 SENSORS = Path(__file__).resolve().parents[1] / "fixtures" / "gazebo" / "sensors.toml"
@@ -51,6 +53,9 @@ def test_model_writes_each_sensor_in_its_urdf_link_frame(sensor_arm, tmp_path):
         assert sensor.findtext("always_on") in {"1", "true"}, name
         topic = sensor.findtext("topic")
         assert topic and topic.removeprefix("/") == f"{model.attrib['name']}/{name}", name
+        if kind in ("camera", "depth_camera"):
+            assert int(sensor.findtext("camera/image/width")) == entry["width_px"], name
+            assert int(sensor.findtext("camera/image/height")) == entry["height_px"], name
         if expected_type == "gpu_lidar":
             horizontal = sensor.find("lidar/scan/horizontal")
             assert int(horizontal.findtext("samples")) == entry["samples"]
@@ -58,9 +63,27 @@ def test_model_writes_each_sensor_in_its_urdf_link_frame(sensor_arm, tmp_path):
             last_ray = entry["min_angle_rad"] + math.tau - math.tau / entry["samples"]
             assert float(horizontal.findtext("max_angle")) == pytest.approx(last_ray)
         pose = sensor.find("pose")
-        if pose is not None:
-            assert pose.get("relative_to", link) in ("", link), name
-            assert [float(v) for v in pose.text.split()] == pytest.approx([0] * 6, abs=1e-9)
+        assert pose is None or (
+            pose.get("relative_to", link) in ("", link)
+            and [float(v) for v in pose.text.split()] == pytest.approx([0] * 6, abs=1e-9)
+        ), name
+
+
+def test_preserve_mount_keeps_same_named_link_and_joint_extensions_distinct(gazebo_model):
+    robot = ET.parse(gazebo_model).getroot()
+    robot.find("joint[@name='mount_joint']").set("name", "mount")
+    joint_extension = robot.find("gazebo[@reference='mount_joint']")
+    joint_extension.set("reference", "mount")
+    joint_extension.find("preserveFixedJoint").text = "false"
+    # Both extensions reference "mount". The material belongs to the link.
+    link_extension = ET.SubElement(robot, "gazebo", reference="mount")
+    ET.SubElement(link_extension, "material").text = "Gazebo/Blue"
+
+    preserve_sensor_mounts(robot, (Sensor("body_imu", "imu", "mount", 125),))
+
+    assert link_extension.findtext("material") == "Gazebo/Blue"
+    assert link_extension.find("preserveFixedJoint") is None
+    assert joint_extension.findtext("preserveFixedJoint") == "true"
 
 
 @REQUIRES_GZ
@@ -76,7 +99,7 @@ def test_parser_dropping_sensor_mount_aborts_conversion(sensor_arm, tmp_path, mo
 
     monkeypatch.setattr(gazebo, "_gz_sdf", ignore_preserve_hint)
     out = tmp_path / "out"
-    with pytest.raises(ValueError, match=r"\bmount\b"):
+    with pytest.raises(ConvertError, match="did not preserve link 'mount' for sensor 'front_rgb'"):
         convert_model("gazebo", sensor_arm, out, sensors=SENSORS)
     assert not out.exists()
 
@@ -134,5 +157,5 @@ def test_horizontal_scan_max_angle_preserves_sampling_interval(samples, span, ex
 def test_horizontal_scan_max_angle_rejects_invalid_span(span):
     from asset_converter.gazebo_sensors import horizontal_scan_max_angle
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="invalid horizontal lidar span"):
         horizontal_scan_max_angle(0.0, span, 360)

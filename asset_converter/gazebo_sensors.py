@@ -19,18 +19,20 @@ _SDF_TYPES = {
 
 def preserve_sensor_mounts(robot: ET.Element, sensors: tuple[Sensor, ...]) -> None:
     mounts = {sensor.link for sensor in sensors}
-    extensions = {ext.get("reference"): ext for ext in robot.findall("gazebo")}
+    # A link and a joint can share a reference. Only reuse a joint's own hint.
+    hints = {
+        ext.attrib["reference"]: hint
+        for ext in robot.findall("gazebo[@reference]")
+        for hint in ext.findall("preserveFixedJoint")
+    }
     for joint in robot.findall("joint[@type='fixed'][@name]"):
         child = joint.find("child")
         if child is None or child.get("link") not in mounts:
             continue
-        # sdformat interprets preserveFixedJoint's reference as a joint name.
         name = joint.attrib["name"]
-        extension = extensions.get(name)
-        if extension is None:
-            extension = ET.SubElement(robot, "gazebo", reference=name)
-        hint = extension.find("preserveFixedJoint")
+        hint = hints.get(name)
         if hint is None:
+            extension = ET.SubElement(robot, "gazebo", reference=name)
             hint = ET.SubElement(extension, "preserveFixedJoint")
         hint.text = "true"
 
@@ -79,12 +81,17 @@ def write_sensors(model: ET.Element, sensors: tuple[Sensor, ...], report: LossRe
         ET.SubElement(element, "topic").text = f"{model.attrib['name']}/{sensor.name}"
         if kind == "gpu_lidar":
             _write_lidar(element, sensor)
-        elif kind == "depth_camera":
-            clip = ET.SubElement(ET.SubElement(element, "camera"), "clip")
-            ET.SubElement(clip, "near").text = str(sensor.spec["clip_near_m"])
-            ET.SubElement(clip, "far").text = str(sensor.spec["clip_far_m"])
-            for field in ("depth_min_m", "depth_max_m"):
-                report.register(
-                    kind="sensor", name=sensor.name, field=field, value=sensor.spec[field],
-                    status="unsupported", reason="no-official-sdf-element",
-                )
+        elif kind in ("camera", "depth_camera"):
+            camera = ET.SubElement(element, "camera")
+            image = ET.SubElement(camera, "image")
+            ET.SubElement(image, "width").text = str(sensor.spec["width_px"])
+            ET.SubElement(image, "height").text = str(sensor.spec["height_px"])
+            if kind == "depth_camera":
+                clip = ET.SubElement(camera, "clip")
+                ET.SubElement(clip, "near").text = str(sensor.spec["clip_near_m"])
+                ET.SubElement(clip, "far").text = str(sensor.spec["clip_far_m"])
+                for field in ("depth_min_m", "depth_max_m"):
+                    report.register(
+                        kind="sensor", name=sensor.name, field=field, value=sensor.spec[field],
+                        status="unsupported", reason="no-official-sdf-element",
+                    )
