@@ -65,6 +65,27 @@ def test_all_five_types_load(tmp_path):
     assert dict(imu.extras) == {"anything": "ok"}
 
 
+@pytest.mark.parametrize("body", [
+    _sub(_L2, 'name = "l"', 'name = "roof_scanner"'),
+    _sub(_L3, 'name = "l3"', 'name = "roof_scanner"'),
+], ids=["2d_lidar", "3d_lidar"])
+def test_fractional_lidar_rate_rejected_at_load(tmp_path, body):
+    body = _sub(body, "update_rate_hz = 10", "update_rate_hz = 7.5")
+    with pytest.raises(SensorsError) as exc:
+        _load(tmp_path, _doc(body))
+    assert "roof_scanner" in str(exc.value)
+    assert "7.5" in str(exc.value)
+
+
+@pytest.mark.parametrize("body,rate", [
+    (_CAM, 30), (_DEPTH, 30), (_IMU, 200),
+], ids=["camera", "depth_camera", "imu"])
+def test_non_lidar_fractional_rate_preserved(tmp_path, body, rate):
+    body = _sub(body, f"update_rate_hz = {rate}", "update_rate_hz = 7.5")
+    sensor, = _load(tmp_path, _doc(body))
+    assert sensor.update_rate_hz == 7.5
+
+
 def test_extras_not_checked_and_kept(tmp_path):
     s = _load(tmp_path, _doc(_CAM + "[sensor.extras]\nnoise = 0.007\nx = [1]\n"))[0]
     assert dict(s.extras) == {"noise": 0.007, "x": [1]}

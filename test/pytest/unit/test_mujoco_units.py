@@ -11,8 +11,17 @@ def hinge_urdf(tmp_path):
     path.write_text("""
         <robot name="arm">
           <mujoco><compiler angle="degree"/></mujoco>
-          <link name="base"/>
+          <link name="base">
+            <inertial>
+              <mass value="1"/>
+              <inertia ixx="0.1" iyy="0.1" izz="0.1" ixy="0" ixz="0" iyz="0"/>
+            </inertial>
+          </link>
           <link name="arm">
+            <inertial>
+              <mass value="1.234567891"/>
+              <inertia ixx="0.02" iyy="0.02" izz="0.02" ixy="0" ixz="0" iyz="0"/>
+            </inertial>
             <collision><geometry><box size="0.1 0.2 0.3"/></geometry></collision>
           </link>
           <joint name="elbow" type="revolute">
@@ -30,12 +39,17 @@ def test_hinge_range_stays_in_radians_in_xml_and_compiled_model(hinge_urdf, tmp_
 
     path = convert_urdf(hinge_urdf, tmp_path / "out")
     xml = ET.parse(path)
-    assert xml.find("./compiler[@angle='radian']") is not None
+    compiler = xml.find("./compiler")
+    assert compiler is not None
+    assert compiler.attrib["angle"] == "radian"
+    assert compiler.attrib["meshdir"] == "meshes"
+    assert compiler.attrib["inertiafromgeom"] == "false"
     hinge = xml.find("./worldbody//joint[@name='elbow']")
     assert hinge is not None
     assert tuple(map(float, hinge.attrib["range"].split())) == pytest.approx(expected)
 
     model = load_mjcf(path)
+    assert model.body("arm").mass[0] == 1.234567891
     elbow = model.joint("elbow").id
     assert model.jnt_limited[elbow]
     assert model.jnt_range[elbow] == pytest.approx(expected)

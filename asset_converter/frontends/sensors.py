@@ -8,7 +8,7 @@ Format (decided in sim_asset#100, per-type fields in sim_asset#102-#106)::
     name = "front_cam"          # unique, non-empty
     type = "camera"             # camera | depth_camera | 2d_lidar | 3d_lidar | imu
     link = "camera_link"        # URDF link name
-    update_rate_hz = 30         # finite, > 0
+    update_rate_hz = 30         # finite, > 0; whole Hz for lidar
     width_px = 640              # per-type required fields, see _FIELDS
     ...
     [sensor.extras]             # optional, free, never checked
@@ -168,8 +168,11 @@ def _parse_entry(i, entry, links, seen, errors):
         return None
 
     rate = _real(entry, "update_rate_hz", where, errors)
-    if rate is not None and not rate > 0:
-        errors.append(f"{where}.update_rate_hz: must be > 0, got {rate}")
+    if rate is not None:
+        if rate <= 0:
+            errors.append(f"{where}.update_rate_hz: must be > 0, got {rate}")
+        elif kind in ("2d_lidar", "3d_lidar") and not rate.is_integer():
+            errors.append(f"{where}.update_rate_hz: must be an integer for lidar, got {rate}")
     spec = {}
     for key in ints:
         spec[key] = _posint(entry, key, where, errors)

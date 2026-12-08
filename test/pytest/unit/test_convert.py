@@ -229,7 +229,7 @@ depth_max_m = 6.0
 name = "scan"
 type = "2d_lidar"
 link = "base_link"
-update_rate_hz = 10
+update_rate_hz = 10.0
 samples = 360
 min_angle_rad = -3.141592653589793
 max_angle_rad = 3.141592653589793
@@ -240,7 +240,7 @@ range_max_m = 12
 name = "velo"
 type = "3d_lidar"
 link = "base_link"
-update_rate_hz = 10
+update_rate_hz = 10.0
 samples = 1800
 min_angle_rad = -3.141592653589793
 max_angle_rad = 3.141592653589793
@@ -282,6 +282,9 @@ def test_sensors_toml_is_authored_with_the_five_types(tmp_path):
     assert is_depth_camera(by_name["depth"])
     assert lidar_elevation_count(by_name["scan"]) == 1
     assert lidar_elevation_count(by_name["velo"]) == 16
+    for lidar in (by_name["scan"], by_name["velo"]):
+        assert lidar.GetAttribute("omni:sensor:tickRate").Get() == 10
+        assert lidar.GetAttribute("omni:sensor:Core:scanRateBaseHz").Get() == 10
     assert by_name["imu0"].GetTypeName() == "IsaacImuSensor"
 
 
