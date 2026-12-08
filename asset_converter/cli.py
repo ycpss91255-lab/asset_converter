@@ -49,7 +49,7 @@ def _build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
     m = sub.add_parser("model", help="convert a URDF into a USD model")
     m.add_argument("urdf", help="robot .urdf file")
-    m.add_argument("--target", required=True, choices=["isaac", "gazebo"],
+    m.add_argument("--target", required=True, choices=["isaac", "gazebo", "mujoco"],
                    help="output target (gazebo is not implemented yet)")
     m.add_argument("-o", "--output", required=True, metavar="OUT",
                    help="output directory")
@@ -75,7 +75,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_USAGE
 
     try:
-        usd = convert_urdf(
+        converter = convert_urdf
+        if args.target == "mujoco":
+            from asset_converter.backends.mujoco import convert_urdf as converter
+
+        product = converter(
             args.urdf, args.output, packages=dict(args.package),
             contact=args.contact, actuation=args.actuation,
             sensors=args.sensors,
@@ -83,7 +87,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except _EXPECTED_ERRORS as e:
         print(f"error: {e}", file=sys.stderr)
         return EXIT_FAILED
-    print(usd)
+    print(product)
     return EXIT_OK
 
 
