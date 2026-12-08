@@ -17,10 +17,33 @@ from asset_converter.contact import DEFAULT_FRICTION, ContactError, load_contact
 from asset_converter.convert import ConvertError
 from asset_converter.frontends.actuation import load_actuation
 from asset_converter.frontends.sensors import load_sensors
-from asset_converter.ir.model import Drive
+from asset_converter.ir.model import Drive, Sensor
 from asset_converter.ir.units import check_number
+from asset_converter.loss_report import LossReport
 from asset_converter.preflight import PreflightError, check_urdf, resolve_mesh_uri
 from asset_converter.world_link import WORLD_LINK_NAME, urdf_has_world_link
+
+
+_REPORT_FILENAME = "conversion_report.json"
+
+
+def _conversion_report(robot: ET.Element, sensors: tuple[Sensor, ...]) -> LossReport:
+    report = LossReport(target="mujoco")
+    reasons = {
+        "depth_camera": "MJCF does not represent per-camera clipping, depth range or update rate",
+        "3d_lidar": "no native MJCF sensor for a multi-channel 3D lidar scan",
+    }
+    for sensor in sensors:
+        if sensor.type in reasons:
+            report.register(kind="sensor", name=sensor.name, field="type", value=sensor.type,
+                            status="unsupported", reason=reasons[sensor.type])
+    for joint in robot.findall("joint"):
+        limit = joint.find("limit")
+        if limit is not None and "velocity" in limit.attrib:
+            report.register(kind="joint", name=joint.attrib["name"], field="velocity",
+                            value=limit.attrib["velocity"], status="unsupported",
+                            reason="MJCF has no native joint velocity limit")
+    return report
 
 
 def _stage_meshes(
@@ -95,6 +118,13 @@ def _apply_friction(spec: mujoco.MjSpec, contact: str | Path | None) -> None:
         raise ContactError(f"{contact}: no collision for link(s): {', '.join(sorted(unused))}")
 
 
+def force_range_attrs(effort: float | None) -> dict[str, str]:
+    """Return MJCF actuator force limits for a URDF joint's effort."""
+    if effort is not None and effort > 0:
+        return {"forcelimited": "true", "forcerange": f"{-effort} {effort}"}
+    return {"forcelimited": "false"}
+
+
 def _apply_joint_properties(
     model: ET.Element, robot: ET.Element, drives: Mapping[str, Drive],
 ) -> None:
@@ -133,7 +163,8 @@ def _apply_joint_properties(
 
 
 def _serialize_model(
-    spec: mujoco.MjSpec, drives: Mapping[str, Drive], contact: str | Path | None,
+    spec: mujoco.MjSpec, robot: ET.Element, drives: Mapping[str, Drive],
+    contact: str | Path | None,
 ) -> ET.Element:
     _apply_friction(spec, contact)
     model = ET.fromstring(spec.to_xml())
@@ -155,6 +186,10 @@ def _serialize_model(
 
     # MuJoCo servos take SI controls, so per-radian gains pass through directly.
     actuators = model.find("actuator")
+    limits = {
+        joint.attrib["name"]: joint.find("limit[@effort]")
+        for joint in robot.findall("joint[@name]")
+    }
     for name, drive in drives.items():
         if drive.mode == "position":
             gains = {"kp": str(drive.kp_Nm_rad), "kv": str(drive.kd_Nms_rad)}
@@ -164,7 +199,11 @@ def _serialize_model(
             continue
         if actuators is None:
             actuators = ET.SubElement(model, "actuator")
-        ET.SubElement(actuators, drive.mode, name=name, joint=name, **gains)
+        limit = limits.get(name)
+        effort = float(limit.attrib["effort"]) if limit is not None else None
+        ET.SubElement(
+            actuators, drive.mode, name=name, joint=name, **gains, **force_range_attrs(effort),
+        )
     return model
 
 
@@ -181,7 +220,7 @@ def _write_model(
     compiler.attrib.update(angle="radian", discardvisual="false", fusestatic="false",
                            meshdir=str(stage / "meshes"))
     spec = _import_with_base_rule(robot, compiler)
-    model = _serialize_model(spec, drives, contact)
+    model = _serialize_model(spec, robot, drives, contact)
     _apply_joint_properties(model, robot, drives)
     # The MJCF writer rounds to six significant digits. Keep the imported
     # mass at full precision so reloading preserves the total URDF mass.
@@ -229,6 +268,17 @@ def _publish(stage: Path, out: Path, filename: str) -> None:
                     else:
                         src.replace(dst)
                         rollback.callback(dst.unlink)
+            # Keep the previous report available for rollback until the XML is installed.
+            report = out / _REPORT_FILENAME
+            backup = stage.parent / "previous-report"
+            had_report = os.path.lexists(report)
+            if had_report:
+                os.link(report, backup, follow_symlinks=False)
+            (stage / _REPORT_FILENAME).replace(report)
+            if had_report:
+                rollback.callback(backup.replace, report)
+            else:
+                rollback.callback(report.unlink)
             (stage / filename).replace(out / filename)
             rollback.pop_all()
 
@@ -240,8 +290,10 @@ def convert_urdf(
     contact: str | Path | None = None,
     actuation: str | Path | None = None,
     sensors: str | Path | None = None,
+    *,
+    strict: bool = False,
 ) -> Path:
-    """Validate the URDF and optional TOMLs, then publish OUT/<urdf stem>.xml."""
+    """Publish the MJCF and loss report, rejecting reported losses in strict mode."""
     urdf = Path(urdf_path).resolve()
     out = Path(out_dir).resolve()
     check_urdf(urdf, packages, target="mujoco")
@@ -249,11 +301,12 @@ def convert_urdf(
     if robot.tag != "robot":
         raise ValueError(f"{urdf}: expected a URDF <robot> root")
     drives = load_actuation(actuation, urdf) if actuation is not None else {}
+    sensor_list = ()
     if sensors is not None:
-        load_sensors(sensors, {link.get("name") for link in robot.findall("link")})
+        sensor_list = load_sensors(sensors, {link.get("name") for link in robot.findall("link")})
 
     filename = urdf.stem + ".xml"
-    if out / filename == urdf:
+    if urdf in (out / filename, out / _REPORT_FILENAME):
         raise ValueError(f"output would overwrite input URDF {urdf}")
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
@@ -266,5 +319,10 @@ def convert_urdf(
             raise
         except (mujoco.FatalError, ValueError) as e:
             raise ValueError(f"cannot convert {urdf}: {e}") from e
+        report = _conversion_report(robot, sensor_list)
+        loss_count = report.emit()
+        if strict and loss_count:
+            raise ConvertError(f"strict conversion failed (reported losses: {loss_count})")
+        report.write_json(stage / _REPORT_FILENAME)
         _publish(stage, out, filename)
     return out / filename

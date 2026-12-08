@@ -33,6 +33,12 @@ just docker run -- python -m asset_converter model <robot.urdf> --target isaac -
 - The TOML files are optional and are never searched for automatically.
 - Exit codes: `0` success; `1` conversion or validation failure (message names the file or field, no traceback, no output left behind); `2` usage error.
 
+## Known limitation in Isaac Sim
+
+In PhysX 6.2, a `UsdGeom.Cylinder` collider makes no contact with a `Cube` ground collider that has a half-thickness of 0.025–0.1 m and a width of at least 40 m. A wheel with this collider can spin without moving the robot forward. The root cause in PhysX is still unconfirmed.
+
+Use a `UsdGeom.Plane`, a zero-thickness `UsdGeom.Mesh` plane, or a `Cube` with a half-thickness of at least 0.25 m for the ground. If the scene requires a thin `Cube`, enable the runtime setting `/physics/collisionApproximateCylinders=true`.
+
 ## Isaac USD output
 
 Open `OUT/<robot-name>.usda` and keep its sibling `Payload/` directory with it. The root layer loads `Payload/Contents.usda` as a payload. The converter keeps the native urdf-usd-converter 0.4.0 layout. [Structure decision and example output](https://github.com/ycpss91255-lab/asset_converter/issues/80#issuecomment-7526724900)

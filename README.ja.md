@@ -33,6 +33,12 @@ just docker run -- python -m asset_converter model <robot.urdf> --target isaac -
 - TOML ファイルはすべて任意で、自動検索はしません。
 - 終了コード：`0` 成功、`1` 変換または検証の失敗（メッセージにファイルまたはフィールドを表示、traceback なし、出力は残さない）、`2` 使い方の誤り。
 
+## Isaac Sim の既知の制限
+
+PhysX 6.2 では、地面に使う `Cube` の厚さの半分が 0.025–0.1 m で、幅が 40 m 以上の場合、`UsdGeom.Cylinder` コライダーと地面との接触が発生しません。このコライダーを使う車輪が空転し、ロボットが前進できないことがあります。PhysX 内部の根本原因はまだ特定されていません。
+
+地面には `UsdGeom.Plane`、厚さゼロの `UsdGeom.Mesh` 平面、または厚さの半分が 0.25 m 以上の `Cube` を使用してください。薄い `Cube` を地面に使う必要がある場合は、実行時設定 `/physics/collisionApproximateCylinders=true` を有効にしてください。
+
 ## Isaac 向け USD の出力構成
 
 `OUT/<ロボット名>.usda` を開きます。移動するときは同じ階層の `Payload/` ディレクトリも一緒に移してください。ルートレイヤーは `Payload/Contents.usda` をペイロードとして読み込み、urdf-usd-converter 0.4.0 本来のレイヤー構成を使います。[構成の決定理由と出力例](https://github.com/ycpss91255-lab/asset_converter/issues/80#issuecomment-7526724900)
