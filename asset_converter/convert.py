@@ -104,6 +104,8 @@ def convert_model(
     try:
         check_urdf(urdf, packages, target=target)
     except PreflightError as exc:
+        # Gazebo reports missing assets as ConvertError at both preflight and
+        # bundling time. Isaac callers rely on PreflightError.problems.
         if target == "gazebo":
             raise ConvertError(str(exc)) from exc
         raise
