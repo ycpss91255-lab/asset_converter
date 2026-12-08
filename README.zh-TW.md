@@ -23,7 +23,8 @@ just docker run -- python -m asset_converter model <robot.urdf> --target isaac -
     [--package NAME=PATH]... \
     [--actuation config/actuation.toml] \
     [--sensors config/sensors.toml] \
-    [--contact config/contact.toml]
+    [--contact config/contact.toml] \
+    [--variants config/variants.toml]
 ```
 
 - `--target` 指定後端，為必填參數。`isaac` 寫出 USD。`gazebo` 以 `gz sdf -p` 轉換 URDF，通過 `gz sdf -k` 驗證後，在 `OUT/<模型名稱>/` 寫入 `model.sdf`、`model.config` 並建立 `meshes/` 目錄。Mesh URI 沿用解析器輸出的值。
@@ -32,6 +33,28 @@ just docker run -- python -m asset_converter model <robot.urdf> --target isaac -
 - `--package NAME=PATH` 對應 `package://NAME` 的根目錄，可重複。
 - TOML 檔皆為選填，不會自動搜尋。
 - Exit code：`0` 成功；`1` 轉換或驗證失敗（訊息指出檔案或欄位，不印 traceback，不留輸出）；`2` 用法錯誤。
+
+### 顏色變體
+
+使用 `--target isaac` 轉換時，加上 `--variants config/variants.toml` 可在模型的 `defaultPrim` 建立 USD `color` 變體集。此選項僅支援 Isaac。開啟模型時預設選取 `wood`，切換變體即可更換 `bindings` 所列連桿的視覺材質。
+
+TOML 格式為暫定，正式格式以 sim_asset 的決定為準。下例假設 URDF 定義了 `deck` 連桿與 `enamel` 材質。每筆綁定可指定 URDF 材質名稱，或使用 `diffuse_rgb` 指定三個介於 0 到 1（含）之間的分量。
+
+```toml
+schema_version = "1.0"
+
+[[variant_set]]
+name = "color"
+default = "wood"
+
+[[variant_set.variant]]
+name = "wood"
+bindings = [{ link = "deck", material = { diffuse_rgb = [0.5, 0.25, 0.125] } }]
+
+[[variant_set.variant]]
+name = "white"
+bindings = [{ link = "deck", material = "enamel" }]
+```
 
 ## Isaac Sim 的已知限制
 

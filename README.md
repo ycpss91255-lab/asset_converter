@@ -23,7 +23,8 @@ just docker run -- python -m asset_converter model <robot.urdf> --target isaac -
     [--package NAME=PATH]... \
     [--actuation config/actuation.toml] \
     [--sensors config/sensors.toml] \
-    [--contact config/contact.toml]
+    [--contact config/contact.toml] \
+    [--variants config/variants.toml]
 ```
 
 - `--target` is required. `isaac` writes USD. `gazebo` uses `gz sdf -p` to convert a URDF and `gz sdf -k` to validate the model before publishing `OUT/<model-name>/model.sdf`, `model.config`, and a `meshes/` directory. Mesh URIs are kept as emitted by the parser.
@@ -32,6 +33,28 @@ just docker run -- python -m asset_converter model <robot.urdf> --target isaac -
 - `--package NAME=PATH` maps a `package://NAME` root and can be repeated.
 - The TOML files are optional and are never searched for automatically.
 - Exit codes: `0` success; `1` conversion or validation failure (message names the file or field, no traceback, no output left behind); `2` usage error.
+
+### Color variants
+
+Use `--variants config/variants.toml` with `--target isaac` to add a USD `color` variant set to the model’s `defaultPrim`. Only the Isaac target supports this option. The model opens with `wood` selected. Switching variants changes the visual material on the links listed in `bindings`.
+
+The TOML format is provisional. The final format will follow sim_asset’s decision. This example assumes the URDF defines a link named `deck` and a material named `enamel`. Each binding accepts either a URDF material name or `diffuse_rgb` with three components in the range [0, 1].
+
+```toml
+schema_version = "1.0"
+
+[[variant_set]]
+name = "color"
+default = "wood"
+
+[[variant_set.variant]]
+name = "wood"
+bindings = [{ link = "deck", material = { diffuse_rgb = [0.5, 0.25, 0.125] } }]
+
+[[variant_set.variant]]
+name = "white"
+bindings = [{ link = "deck", material = "enamel" }]
+```
 
 ## Known limitation in Isaac Sim
 

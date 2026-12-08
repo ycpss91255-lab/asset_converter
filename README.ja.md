@@ -23,7 +23,8 @@ just docker run -- python -m asset_converter model <robot.urdf> --target isaac -
     [--package NAME=PATH]... \
     [--actuation config/actuation.toml] \
     [--sensors config/sensors.toml] \
-    [--contact config/contact.toml]
+    [--contact config/contact.toml] \
+    [--variants config/variants.toml]
 ```
 
 - 必須の `--target` でバックエンドを指定します。`isaac` は USD を出力します。`gazebo` は `gz sdf -p` で URDF を変換し、`gz sdf -k` で検証してから `OUT/<モデル名>/` に `model.sdf`、`model.config` と `meshes/` ディレクトリを作成します。メッシュの URI にはパーサーの出力を使用します。
@@ -32,6 +33,28 @@ just docker run -- python -m asset_converter model <robot.urdf> --target isaac -
 - `--package NAME=PATH` は `package://NAME` のルートに対応し、繰り返し指定できます。
 - TOML ファイルはすべて任意で、自動検索はしません。
 - 終了コード：`0` 成功、`1` 変換または検証の失敗（メッセージにファイルまたはフィールドを表示、traceback なし、出力は残さない）、`2` 使い方の誤り。
+
+### カラーバリアント
+
+`--target isaac` での変換時に `--variants config/variants.toml` を指定すると、モデルの `defaultPrim` に USD のバリアントセット `color` が追加されます。このオプションは Isaac 専用です。モデルを開いたときは `wood` が選択されます。バリアントを切り替えると、`bindings` に列挙したリンクの表示用マテリアルが変わります。
+
+TOML 形式は暫定です。正式な形式は sim_asset の決定に従います。次の例では、URDF にリンク `deck` とマテリアル `enamel` が定義されているものとします。各バインディングには URDF のマテリアル名、または 0 以上 1 以下の 3 成分からなる `diffuse_rgb` を指定できます。
+
+```toml
+schema_version = "1.0"
+
+[[variant_set]]
+name = "color"
+default = "wood"
+
+[[variant_set.variant]]
+name = "wood"
+bindings = [{ link = "deck", material = { diffuse_rgb = [0.5, 0.25, 0.125] } }]
+
+[[variant_set.variant]]
+name = "white"
+bindings = [{ link = "deck", material = "enamel" }]
+```
 
 ## Isaac Sim の既知の制限
 
