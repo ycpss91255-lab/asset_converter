@@ -5,8 +5,10 @@ import shutil
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
+from itertools import count
 from pathlib import Path
 
+from asset_converter.contact import DEFAULT_FRICTION
 from asset_converter.convert import ConvertError
 from asset_converter.loss_report import LossReport
 
@@ -34,15 +36,8 @@ def _gz_sdf(option: str, path: Path) -> bytes:
     return result.stdout
 
 
-def _parse_urdf(urdf: Path, stage: Path) -> ET.Element:
-    with tempfile.TemporaryDirectory(dir=stage) as tmp:
-        source = Path(tmp) / urdf.name
-        shutil.copyfile(urdf, source)
-        for link in ET.parse(source).getroot().findall("link"):
-            if link.find("inertial") is None:
-                raise ConvertError(f"URDF link {link.get('name')!r} has no <inertial>")
-        stdout = _gz_sdf("-p", source)
-
+def _read_sdf(source: Path) -> ET.Element:
+    stdout = _gz_sdf("-p", source)
     try:
         root = ET.fromstring(stdout)
     except (ET.ParseError, ValueError, LookupError) as exc:
@@ -54,8 +49,71 @@ def _parse_urdf(urdf: Path, stage: Path) -> ET.Element:
     return root
 
 
+def _reduced_friction(robot, sdf, source, overrides) -> dict[tuple[str, str], float]:
+    """Index moved collisions by their final SDF (link name, collision name)."""
+    surviving = {link.get("name") for link in sdf.findall("model/link")}
+    reduced = [
+        link for link in robot.findall("link")
+        if link.get("name") not in surviving and link.find("collision") is not None
+    ]
+    if not reduced or not overrides:
+        return {}
+
+    # Named collisions can have the same URDF name on different links. Let
+    # sdformat do the same reduction with identifiable shapes in a scratch
+    # copy. Keeping the names intact yields the same keys as the real SDF.
+    used_radii = {
+        float(r.text) for r in sdf.findall("model/link/collision/geometry/sphere/radius")
+    }
+    markers = (r for r in count(1) if r not in used_radii)
+    friction_by_radius = {}
+    for link in reduced:
+        radius = next(markers)
+        friction_by_radius[radius] = overrides.get(link.get("name"), DEFAULT_FRICTION)
+        for geometry in link.findall("collision/geometry"):
+            geometry.clear()
+            ET.SubElement(geometry, "sphere", radius=str(radius))
+    ET.ElementTree(robot).write(source, encoding="utf-8", xml_declaration=True)
+    marked = _read_sdf(source)
+    moved = {}
+    for link in marked.findall("model/link"):
+        for collision in link.findall("collision"):
+            radius = float(collision.findtext("geometry/sphere/radius", default="0"))
+            if radius in friction_by_radius:
+                moved[link.attrib["name"], collision.attrib["name"]] = friction_by_radius[radius]
+    return moved
+
+
+def _child(parent: ET.Element, tag: str) -> ET.Element:
+    child = parent.find(tag)
+    return ET.SubElement(parent, tag) if child is None else child
+
+
+def _parse_urdf(urdf: Path, stage: Path, overrides: dict[str, float]) -> ET.Element:
+    with tempfile.TemporaryDirectory(dir=stage) as tmp:
+        source = Path(tmp) / urdf.name
+        shutil.copyfile(urdf, source)
+        robot = ET.parse(source).getroot()
+        for link in robot.findall("link"):
+            if link.find("inertial") is None:
+                raise ConvertError(f"URDF link {link.get('name')!r} has no <inertial>")
+        root = _read_sdf(source)
+        moved = _reduced_friction(robot, root, source, overrides)
+
+    for link in root.findall("model/link"):
+        name = link.attrib["name"]
+        friction = overrides.get(name, DEFAULT_FRICTION)
+        for collision in link.findall("collision"):
+            value = moved.get((name, collision.attrib["name"]), friction)
+            surface = _child(collision, "surface")
+            ode = _child(_child(surface, "friction"), "ode")
+            for field in ("mu", "mu2"):
+                _child(ode, field).text = str(value)
+    return root
+
+
 def convert_into(urdf, stage, packages, contact, drives, sensor_list, report: LossReport) -> Path:
-    root = _parse_urdf(urdf, stage)
+    root = _parse_urdf(urdf, stage, contact or {})
     name = root.find("model").get("name", "")
     if not name or Path(name).name != name or name == "..":
         raise ConvertError(f"invalid Gazebo model directory name: {name!r}")
