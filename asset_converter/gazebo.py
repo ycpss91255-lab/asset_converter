@@ -7,7 +7,8 @@ import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from asset_converter.contact import DEFAULT_FRICTION
+from asset_converter.collision_report import report_collision_losses
+from asset_converter.contact import DEFAULT_FRICTION, load_model_contact
 from asset_converter.convert import ConvertError
 from asset_converter.gazebo_drive import write_drives
 from asset_converter.gazebo_mesh import bundle_meshes
@@ -166,7 +167,8 @@ def _parse_urdf(
 
 def convert_into(urdf, stage, packages, contact, drives, sensor_list, report: LossReport) -> Path:
     sensors = sensor_list or ()
-    root = _parse_urdf(urdf, stage, contact or {}, sensors)
+    contact = load_model_contact(contact, urdf)
+    root = _parse_urdf(urdf, stage, contact.friction, sensors)
     model = root.find("model")
     name = model.get("name", "")
     if not name or Path(name).name != name or name == "..":
@@ -176,6 +178,7 @@ def convert_into(urdf, stage, packages, contact, drives, sensor_list, report: Lo
     directory = stage / name
     directory.mkdir()
     bundle_meshes(root, urdf.parent, packages or {}, directory / "meshes")
+    report_collision_losses(contact.collisions, report, urdf.parent, packages)
     product = directory / "model.sdf"
     ET.ElementTree(root).write(product, encoding="utf-8", xml_declaration=True)
     if b"Valid." not in _gz_sdf("-k", product).splitlines():

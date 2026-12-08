@@ -9,5 +9,9 @@ PyYAML>=6,<7
 tinyobjloader==2.0.0rc13
 # Official URDF importer and MJCF writer for --target mujoco.
 mujoco==3.3.7
+# Check collision mesh convexity, including face adjacency and connected components.
+trimesh>=4.7,<5
+scipy>=1.13,<2
+networkx>=3,<4
 # Official ROS xacro processor for model inputs.
 xacro==2.1.1
