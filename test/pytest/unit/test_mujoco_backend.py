@@ -93,7 +93,8 @@ def test_cli_preserves_fixed_links_and_visuals(tmp_path, load_mjcf, count):
     marker = model.body("marker")
     assert marker.geomnum[0] == 1
     assert model.geom_type[marker.geomadr[0]] == mujoco.mjtGeom.mjGEOM_SPHERE
-    assert count(model, "actuator") == 0  # effort is applied directly to the joint
+    assert count(model, "actuator") == 1
+    assert model.actuator_trnid[0, 0] == model.joint("elbow").id
     assert count(model, "sensor") == 2
     site = model.site("imu")
     assert model.site_bodyid[site.id] == marker.id

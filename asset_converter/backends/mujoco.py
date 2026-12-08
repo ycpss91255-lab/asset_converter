@@ -165,12 +165,7 @@ def _actuator_elements(robot: ET.Element, drives: Mapping[str, Drive]) -> list[E
     }
     elements = []
     for name, drive in drives.items():
-        # MuJoCo servos take SI controls, so per-radian gains pass through directly.
-        if drive.mode == "position":
-            gains = {"kp": str(drive.kp_Nm_rad), "kv": str(drive.kd_Nms_rad)}
-        elif drive.mode == "velocity":
-            gains = {"kv": str(drive.kv_Nms_rad)}
-        else:
+        if drive.mode == "passive":
             continue
         limit = limits.get(name)
         raw_effort = limit.attrib["effort"] if limit is not None else None
@@ -181,7 +176,17 @@ def _actuator_elements(robot: ET.Element, drives: Mapping[str, Drive]) -> list[E
             raise ConvertError(
                 f"joint {name!r} effort must be a non-negative number, got {raw_effort!r}"
             ) from e
-        elements.append(ET.Element(drive.mode, name=name, joint=name, **gains, **force_range))
+        if drive.mode == "effort":
+            # With unit gear the motor control and joint effort have the same units.
+            actuator = ET.Element("motor", gear="1", ctrllimited=force_range["forcelimited"])
+            if "forcerange" in force_range:
+                actuator.set("ctrlrange", force_range["forcerange"])
+        elif drive.mode == "position":
+            actuator = ET.Element("position", kp=str(drive.kp_Nm_rad), kv=str(drive.kd_Nms_rad))
+        else:
+            actuator = ET.Element("velocity", kv=str(drive.kv_Nms_rad))
+        actuator.attrib.update(name=name, joint=name, **force_range)
+        elements.append(actuator)
     return elements
 
 
