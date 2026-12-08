@@ -1,4 +1,3 @@
-import shutil
 import xml.etree.ElementTree as ET
 
 import pytest
@@ -6,7 +5,6 @@ import pytest
 from asset_converter.convert import ConvertError, convert_model
 
 
-REQUIRES_GZ = pytest.mark.skipif(shutil.which("gz") is None, reason="gz is missing from PATH")
 POSITION = ("gz-sim-joint-position-controller-system", "gz::sim::systems::JointPositionController")
 VELOCITY = ("gz-sim-joint-controller-system", "gz::sim::systems::JointController")
 EFFORT = ("gz-sim-apply-joint-force-system", "gz::sim::systems::ApplyJointForce")
@@ -47,8 +45,8 @@ def test_add_joint_plugin_rejects_second_controller_for_same_joint():
     assert sorted(plugin.findtext("joint_name") for plugin in controllers) == ["elbow", "wrist"]
 
 
-@pytest.mark.parametrize("effort", [None, "0"], ids=["unspecified", "zero"])
-def test_controller_distinguishes_missing_effort_from_zero(effort):
+@pytest.mark.parametrize("effort", [None, "inf", "0"], ids=["unspecified", "sdformat-default", "zero"])
+def test_controller_distinguishes_unbounded_effort_from_zero(effort):
     from asset_converter.gazebo_drive import add_joint_plugin
 
     model = ET.fromstring("""
@@ -60,13 +58,27 @@ def test_controller_distinguishes_missing_effort_from_zero(effort):
     plugin, = model.findall("plugin")
     assert float(plugin.findtext("p_gain")) == 8.75
     assert float(plugin.findtext("d_gain")) == 0.375
-    # gz-sim defaults to +/-1000 when the command bounds are omitted.
-    expected = 1000 if effort is None else 0
-    assert float(plugin.findtext("cmd_min", "-1000")) == -expected
-    assert float(plugin.findtext("cmd_max", "1000")) == expected
+    if effort == "0":
+        assert float(plugin.findtext("cmd_min")) == float(plugin.findtext("cmd_max")) == 0
+    else:
+        assert plugin.find("cmd_min") is None and plugin.find("cmd_max") is None
 
 
-@REQUIRES_GZ
+@pytest.mark.parametrize("effort", ["invalid", "-1", "NaN"])
+@pytest.mark.parametrize("controller", [POSITION, VELOCITY], ids=["position", "velocity"])
+def test_add_joint_plugin_rejects_invalid_effort(controller, effort):
+    from asset_converter.gazebo_drive import add_joint_plugin
+
+    model = ET.fromstring(f"""
+        <model name="arm"><joint name="wheel" type="revolute">
+          <axis><limit><effort>{effort}</effort></limit></axis>
+        </joint></model>
+    """)
+    with pytest.raises(ConvertError):
+        add_joint_plugin(model, *controller, "wheel", {})
+    assert model.find("plugin") is None
+
+
 @pytest.mark.parametrize(("mode", "system", "gains"), [
     pytest.param("position", POSITION, "kp_Nm_rad = 13.25\nkd_Nms_rad = 0.625", id="position"),
     pytest.param("velocity", VELOCITY, "kv_Nms_rad = 2.75", id="velocity"),
@@ -118,7 +130,6 @@ def _drive_with_extras(tmp_path, mode):
     return actuation
 
 
-@REQUIRES_GZ
 @pytest.mark.parametrize("mode", ["velocity", "passive"])
 def test_unsupported_drive_extras_reported_and_omitted(gazebo_model, tmp_path, mode, capsys):
     actuation = _drive_with_extras(tmp_path, mode)
@@ -143,7 +154,6 @@ def test_unsupported_drive_extras_reported_and_omitted(gazebo_model, tmp_path, m
     assert float(dynamics.findtext("friction")) == 0.07
 
 
-@REQUIRES_GZ
 def test_strict_drive_losses_abort_publication(gazebo_model, tmp_path):
     out = tmp_path / "out"
     actuation = _drive_with_extras(tmp_path, "velocity")
