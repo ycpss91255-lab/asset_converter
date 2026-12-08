@@ -359,6 +359,7 @@ RUN curl -fsSL https://packages.osrfoundation.org/gazebo.gpg -o /usr/share/keyri
         if [ "$attempt" -eq 3 ]; then exit "$status"; fi; \
         sleep 3; \
     done \
+    && if [ "${GZ_DISTRO}" = ionic ]; then apt-get install -y --no-install-recommends sdformat15-cli; fi \
     && rm -rf /var/lib/apt/lists/*
 
 # Lint tools (from pre-built test-tools image; see TEST_TOOLS_IMAGE at top)
