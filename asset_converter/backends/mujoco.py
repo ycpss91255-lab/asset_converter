@@ -132,7 +132,7 @@ def convert_urdf(
     """Validate the URDF and optional TOMLs, then publish OUT/<urdf stem>.xml."""
     urdf = Path(urdf_path).resolve()
     out = Path(out_dir).resolve()
-    check_urdf(urdf, packages)
+    check_urdf(urdf, packages, target="mujoco")
     robot = ET.parse(urdf).getroot()
     if robot.tag != "robot":
         raise ValueError(f"{urdf}: expected a URDF <robot> root")
