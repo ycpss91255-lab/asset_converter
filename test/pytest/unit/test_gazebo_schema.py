@@ -12,8 +12,12 @@ from asset_converter.convert import convert_model
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 SENSOR = "sdf/model/link/sensor"
 SURFACE = "sdf/model/link/collision/surface"
-# Converter-authored paths from http://sdformat.org/spec?ver=1.10
+PLUGIN = "sdf/model/plugin"
+# Converter-authored SDFormat 1.10 paths and gz-sim drive plugin parameters.
 ALLOWED_ADDITIONS = {
+    PLUGIN, f"{PLUGIN}/@filename", f"{PLUGIN}/@name", f"{PLUGIN}/joint_name",
+    f"{PLUGIN}/p_gain", f"{PLUGIN}/i_gain", f"{PLUGIN}/d_gain",
+    f"{PLUGIN}/use_force_commands", f"{PLUGIN}/cmd_min", f"{PLUGIN}/cmd_max",
     SURFACE, f"{SURFACE}/friction", f"{SURFACE}/friction/ode",
     f"{SURFACE}/friction/ode/mu", f"{SURFACE}/friction/ode/mu2",
     SENSOR, f"{SENSOR}/@name", f"{SENSOR}/@type",
@@ -47,16 +51,17 @@ def _assert_allowed_additions(original, actual, path="sdf"):
                                   child, f"{path}/{child.tag}")
 
 
-@pytest.mark.parametrize(("urdf", "sensors"), [
-    *(pytest.param(path, None, id=path.relative_to(FIXTURES).as_posix())
+@pytest.mark.parametrize(("urdf", "config"), [
+    *(pytest.param(path, {}, id=path.relative_to(FIXTURES).as_posix())
       for path in sorted(FIXTURES.rglob("*.urdf"))),
-    pytest.param(FIXTURES / "gazebo/arm.urdf", FIXTURES / "gazebo/sensors.toml", id="arm-sensors"),
+    pytest.param(FIXTURES / "gazebo/arm.urdf", {"sensors": FIXTURES / "gazebo/sensors.toml"}, id="arm-sensors"),
+    pytest.param(FIXTURES / "gazebo/arm.urdf", {"actuation": FIXTURES / "gazebo/actuation.toml"}, id="arm-drive"),
 ])
-def test_converted_fixture_passes_sdf_check_and_whitelist(urdf, sensors, tmp_path):
+def test_converted_fixture_passes_sdf_check_and_whitelist(urdf, config, tmp_path):
     parsed = subprocess.run(
         ["gz", "sdf", "-p", urdf], check=True, capture_output=True, timeout=30,
     )
-    product = convert_model("gazebo", urdf, tmp_path / "out", sensors=sensors)
+    product = convert_model("gazebo", urdf, tmp_path / "out", **config)
     checked = subprocess.run(
         ["gz", "sdf", "-k", product], capture_output=True, text=True, timeout=30,
     )
@@ -64,7 +69,10 @@ def test_converted_fixture_passes_sdf_check_and_whitelist(urdf, sensors, tmp_pat
     assert checked.returncode == 0, diagnostics
     assert "Valid." in checked.stdout.splitlines(), diagnostics
     assert not re.search(r"\b(?:warn(?:ing)?|wrn|err(?:or)?)\b", diagnostics, re.I), diagnostics
-    _assert_allowed_additions(ET.fromstring(parsed.stdout), ET.parse(product).getroot())
+    actual = ET.parse(product).getroot()
+    if "actuation" in config:
+        assert actual.findtext("model/plugin/joint_name") == "elbow"
+    _assert_allowed_additions(ET.fromstring(parsed.stdout), actual)
 
 
 @pytest.mark.parametrize(("field", "path"), [

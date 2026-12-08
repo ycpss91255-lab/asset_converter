@@ -82,11 +82,15 @@ ARG DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-x", "-euo", "pipefail", "-c"]
 
 RUN sed -i "s@archive.ubuntu.com@${APT_MIRROR_UBUNTU}@g" /etc/apt/sources.list || true; \
-    apt-get update && \
-    apt-get install -y --no-install-recommends \
-        tzdata \
-        locales \
-        && \
+    for attempt in 1 2 3; do \
+        apt-get update -o Acquire::Retries=3 --error-on=any && \
+            apt-get install -o Acquire::Retries=3 -y --no-install-recommends \
+                tzdata \
+                locales && break; \
+        status=$?; \
+        if [ "$attempt" -eq 3 ]; then exit "$status"; fi; \
+        sleep 3; \
+    done && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/* && \
     sed -i 's/^# *en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen && \
@@ -118,19 +122,23 @@ FROM sys AS devel-base
 
 ARG DEBIAN_FRONTEND=noninteractive
 
-RUN apt-get update && \
-    apt-get install -y --no-install-recommends \
-        -o Dpkg::Options::="--force-confdef" \
-        -o Dpkg::Options::="--force-confold" \
-        sudo \
-        ca-certificates \
-        git \
-        vim \
-        tmux \
-        terminator \
-        curl \
-        wget \
-        && \
+RUN for attempt in 1 2 3; do \
+        apt-get update -o Acquire::Retries=3 --error-on=any && \
+            apt-get install -o Acquire::Retries=3 -y --no-install-recommends \
+                -o Dpkg::Options::="--force-confdef" \
+                -o Dpkg::Options::="--force-confold" \
+                sudo \
+                ca-certificates \
+                git \
+                vim \
+                tmux \
+                terminator \
+                curl \
+                wget && break; \
+        status=$?; \
+        if [ "$attempt" -eq 3 ]; then exit "$status"; fi; \
+        sleep 3; \
+    done && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
@@ -199,8 +207,13 @@ COPY --chown="${USER}":"${GROUP}" --chmod=0755 "${CONFIG_SRC}" "${CONFIG_DIR}"
 # stays in devel-test. asset_converter is also baked at /opt/asset_converter
 # for import; with the workspace mounted at ~/work the cwd copy takes
 # precedence for `python -m asset_converter`.
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends python3-venv \
+RUN for attempt in 1 2 3; do \
+        apt-get update -o Acquire::Retries=3 --error-on=any && \
+            apt-get install -o Acquire::Retries=3 -y --no-install-recommends python3-venv && break; \
+        status=$?; \
+        if [ "$attempt" -eq 3 ]; then exit "$status"; fi; \
+        sleep 3; \
+    done \
     && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt /tmp/requirements.txt
 RUN python3 -m venv /opt/venv \
@@ -299,8 +312,13 @@ COPY test/pytest/fixtures/simready/gate_arm.png /tmp/gate_arm/.thumbs/256x256/ga
 
 # SimReady loads pxr from usd-core. Only the asset crosses the provider boundary.
 FROM devel-base AS simready-validator
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends python3-venv \
+RUN for attempt in 1 2 3; do \
+        apt-get update -o Acquire::Retries=3 --error-on=any && \
+            apt-get install -o Acquire::Retries=3 -y --no-install-recommends python3-venv && break; \
+        status=$?; \
+        if [ "$attempt" -eq 3 ]; then exit "$status"; fi; \
+        sleep 3; \
+    done \
     && rm -rf /var/lib/apt/lists/*
 ENV PATH="/opt/simready/bin:${PATH}"
 RUN python3 -m venv /opt/simready \
@@ -331,11 +349,16 @@ USER root
 ARG GZ_DISTRO=harmonic
 RUN curl -fsSL https://packages.osrfoundation.org/gazebo.gpg -o /usr/share/keyrings/pkgs-osrf-archive-keyring.gpg \
     && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/pkgs-osrf-archive-keyring.gpg] https://packages.osrfoundation.org/gazebo/ubuntu-stable noble main" > /etc/apt/sources.list.d/gazebo-stable.list \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends \
-        "gz-${GZ_DISTRO}" \
-        libegl1 \
-        libgl1-mesa-dri \
+    && for attempt in 1 2 3; do \
+        apt-get update -o Acquire::Retries=3 --error-on=any && \
+            apt-get install -o Acquire::Retries=3 -y --no-install-recommends \
+                "gz-${GZ_DISTRO}" \
+                libegl1 \
+                libgl1-mesa-dri && break; \
+        status=$?; \
+        if [ "$attempt" -eq 3 ]; then exit "$status"; fi; \
+        sleep 3; \
+    done \
     && if [ "${GZ_DISTRO}" = ionic ]; then apt-get install -y --no-install-recommends sdformat15-cli; fi \
     && rm -rf /var/lib/apt/lists/*
 
