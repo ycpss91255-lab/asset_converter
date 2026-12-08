@@ -96,6 +96,25 @@ def test_units_rad_to_deg_for_lidar(usd):
     assert scan.GetAttribute("omni:sensor:Core:nearRangeM").Get() == pytest.approx(0.1)
 
 
+@pytest.mark.parametrize("sensor_type,spec,update_rate_hz", [
+    pytest.param("2d_lidar", _L2_SPEC, 5, id="2d-rotary-5Hz"),
+    pytest.param("2d_lidar", dict(_L2_SPEC, samples=271, min_angle_rad=math.radians(-135),
+                                  max_angle_rad=math.radians(135)), 15, id="2d-solid-state-15Hz"),
+    pytest.param("3d_lidar", _L3_SPEC, 10, id="3d-10Hz"),
+    pytest.param("3d_lidar", _L3_SPEC, 20, id="3d-20Hz"),
+])
+def test_lidar_tick_rate_matches_scan_rate(usd, sensor_type, spec, update_rate_hz):
+    sensor = Sensor("scan", sensor_type, "base_link", update_rate_hz, spec=spec)
+    path, = apply_sensors(usd, [sensor])
+    stage = Usd.Stage.Open(str(usd))
+    prim = stage.GetPrimAtPath(path)
+    scan_rate = prim.GetAttribute("omni:sensor:Core:scanRateBaseHz").Get()
+    tick_rate = prim.GetAttribute("omni:sensor:tickRate")
+    assert scan_rate == update_rate_hz
+    assert tick_rate.GetTypeName() == Sdf.ValueTypeNames.Float
+    assert tick_rate.Get() == float(scan_rate)
+
+
 def test_camera_values_come_from_the_spec(usd):
     paths = apply_sensors(usd, _all_sensors())
     stage = Usd.Stage.Open(str(usd))
