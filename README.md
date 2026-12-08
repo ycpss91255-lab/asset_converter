@@ -16,11 +16,12 @@ The seed's validation logic is covered by pytest in `devel-test` (`test/pytest/u
 
 ## Usage
 
-Convert a URDF into a layered USD model:
+Convert a URDF or xacro model to layered USD.
 
 ```bash
-just docker run -- python -m asset_converter model <robot.urdf> --target isaac -o OUT \
+just docker run -- python -m asset_converter model robot.urdf.xacro --target isaac -o OUT \
     [--package NAME=PATH]... \
+    [--xacro-arg name:=value]... \
     [--actuation config/actuation.toml] \
     [--sensors config/sensors.toml] \
     [--contact config/contact.toml] \
@@ -30,7 +31,9 @@ just docker run -- python -m asset_converter model <robot.urdf> --target isaac -
 - `--target` is required. `isaac` writes USD. `gazebo` uses `gz sdf -p` to convert a URDF and `gz sdf -k` to validate the model before publishing `OUT/<model-name>/model.sdf`, `model.config`, and a `meshes/` directory. Mesh URIs are kept as emitted by the parser.
 - Gazebo requires `gz` on `PATH`. The model uses the parser's SDF version (1.11 on Harmonic, 1.12 on Ionic). Ionic also requires `sdformat15-cli`. Each URDF link needs an `<inertial>` element.
 - `just docker run -- python -m asset_converter model robot.urdf --target mujoco -o OUT` writes `OUT/robot.xml` and any referenced meshes.
-- `--package NAME=PATH` maps a `package://NAME` root and can be repeated.
+- Isaac, Gazebo and MuJoCo accept `.urdf`, `.urdf.xacro` and `.xacro`. For xacro inputs, the converter image runs the official Python package before preflight and keeps the expanded URDF in a temporary directory. Plain URDFs go directly to preflight.
+- `--package NAME=PATH` maps both `$(find NAME)` and `package://NAME/` to a package directory. Relative package roots and relative mesh paths use the entry model’s directory. Repeat the flag for each package.
+- Use `--xacro-arg name:=value` once per override, for example `--xacro-arg position:=rear --xacro-arg device:=lidar`. Omitted arguments use the defaults declared in the xacro.
 - The TOML files are optional and are never searched for automatically.
 - Exit codes: `0` success; `1` conversion or validation failure (message names the file or field, no traceback, no output left behind); `2` usage error.
 
@@ -60,11 +63,13 @@ bindings = [{ link = "deck", material = "enamel" }]
 
 With `--sensors`, each sensor is mounted in its URDF link frame and publishes on `<model>/<sensor>` when the world loads the corresponding sensor system. For a horizontal lidar scan with `N` samples, a span within one step (`2π/N`) of a full turn uses `min_angle + 2π - 2π/N` as its last angle. Partial scans keep both configured endpoints.
 
-## Known limitation in Isaac Sim
+## Known limitations in Isaac Sim
 
 In PhysX 6.2, a `UsdGeom.Cylinder` collider makes no contact with a `Cube` ground collider that has a half-thickness of 0.025–0.1 m and a width of at least 40 m. A wheel with this collider can spin without moving the robot forward. The root cause in PhysX is still unconfirmed.
 
 Use a `UsdGeom.Plane`, a zero-thickness `UsdGeom.Mesh` plane, or a `Cube` with a half-thickness of at least 0.25 m for the ground. If the scene requires a thin `Cube`, enable the runtime setting `/physics/collisionApproximateCylinders=true`.
+
+The converter exports a URDF `continuous` joint as a revolute joint without finite angular position limits. The joint can rotate through multiple turns, but PhysX wraps the reported angle within ±2π radians.
 
 ## Isaac USD output
 

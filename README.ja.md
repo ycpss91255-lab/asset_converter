@@ -16,11 +16,12 @@ ycpss91255-lab/isaac @ c068e3a から抽出。センサー作成コード（Came
 
 ## 使い方
 
-URDF を階層化 USD モデルに変換します。
+URDF または xacro モデルを階層化 USD に変換します。
 
 ```bash
-just docker run -- python -m asset_converter model <robot.urdf> --target isaac -o OUT \
+just docker run -- python -m asset_converter model robot.urdf.xacro --target isaac -o OUT \
     [--package NAME=PATH]... \
+    [--xacro-arg name:=value]... \
     [--actuation config/actuation.toml] \
     [--sensors config/sensors.toml] \
     [--contact config/contact.toml] \
@@ -30,7 +31,9 @@ just docker run -- python -m asset_converter model <robot.urdf> --target isaac -
 - 必須の `--target` でバックエンドを指定します。`isaac` は USD を出力します。`gazebo` は `gz sdf -p` で URDF を変換し、`gz sdf -k` で検証してから `OUT/<モデル名>/` に `model.sdf`、`model.config` と `meshes/` ディレクトリを作成します。メッシュの URI にはパーサーの出力を使用します。
 - Gazebo では `PATH` 上に `gz` が必要です。モデルはパーサーが出力した SDF バージョン（Harmonic は 1.11、Ionic は 1.12）を使用します。Ionic では `sdformat15-cli` もインストールしてください。各 URDF リンクには `<inertial>` 要素が必要です。
 - `just docker run -- python -m asset_converter model robot.urdf --target mujoco -o OUT` は `OUT/robot.xml` を生成し、モデルが参照するメッシュをコピーします。
-- `--package NAME=PATH` は `package://NAME` のルートに対応し、繰り返し指定できます。
+- Isaac、Gazebo、MuJoCo はいずれも `.urdf`、`.urdf.xacro`、`.xacro` を扱えます。変換用イメージ内の公式 Python パッケージで xacro を一時ディレクトリの URDF に展開してから事前検証を行います。通常の URDF はそのまま事前検証に進みます。
+- `--package NAME=PATH` で `$(find NAME)` と `package://NAME/` に対応するパッケージディレクトリを指定します。パッケージルートとメッシュの相対パスは入力モデルのディレクトリを基準に解決します。パッケージごとに指定できます。
+- 引数を上書きするには、引数ごとに `--xacro-arg name:=value` を指定します。例えば `--xacro-arg position:=rear --xacro-arg device:=lidar` です。省略した引数には xacro で宣言した既定値が使われます。
 - TOML ファイルはすべて任意で、自動検索はしません。
 - 終了コード：`0` 成功、`1` 変換または検証の失敗（メッセージにファイルまたはフィールドを表示、traceback なし、出力は残さない）、`2` 使い方の誤り。
 
@@ -65,6 +68,8 @@ bindings = [{ link = "deck", material = "enamel" }]
 PhysX 6.2 では、地面に使う `Cube` の厚さの半分が 0.025–0.1 m で、幅が 40 m 以上の場合、`UsdGeom.Cylinder` コライダーと地面との接触が発生しません。このコライダーを使う車輪が空転し、ロボットが前進できないことがあります。PhysX 内部の根本原因はまだ特定されていません。
 
 地面には `UsdGeom.Plane`、厚さゼロの `UsdGeom.Mesh` 平面、または厚さの半分が 0.25 m 以上の `Cube` を使用してください。薄い `Cube` を地面に使う必要がある場合は、実行時設定 `/physics/collisionApproximateCylinders=true` を有効にしてください。
+
+コンバーターは URDF の `continuous` 関節を、回転角に有限の上下限を設けずに出力します。関節は何回転でもできますが、PhysX が返す角度は ±2π ラジアンの範囲に折り返されます。
 
 ## Isaac 向け USD の出力構成
 

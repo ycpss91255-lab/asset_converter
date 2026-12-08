@@ -16,11 +16,12 @@ URDF + TOML 转 USD 转换工具。在官方 urdf-usd-converter 基础上补充�
 
 ## 用法
 
-将 URDF 转成分层 USD 模型：
+将 URDF 或 xacro 模型转换为分层 USD。
 
 ```bash
-just docker run -- python -m asset_converter model <robot.urdf> --target isaac -o OUT \
+just docker run -- python -m asset_converter model robot.urdf.xacro --target isaac -o OUT \
     [--package NAME=PATH]... \
+    [--xacro-arg name:=value]... \
     [--actuation config/actuation.toml] \
     [--sensors config/sensors.toml] \
     [--contact config/contact.toml] \
@@ -30,7 +31,9 @@ just docker run -- python -m asset_converter model <robot.urdf> --target isaac -
 - `--target` 指定后端，为必填参数。`isaac` 写出 USD。`gazebo` 使用 `gz sdf -p` 转换 URDF，通过 `gz sdf -k` 验证后，在 `OUT/<模型名称>/` 写入 `model.sdf`、`model.config` 并创建 `meshes/` 目录。Mesh URI 沿用解析器输出的值。
 - Gazebo 需要在 `PATH` 中找到 `gz`。模型沿用解析器输出的 SDF 版本（Harmonic 为 1.11，Ionic 为 1.12）。Ionic 还需安装 `sdformat15-cli`。每个 URDF link 都需要 `<inertial>` 元素。
 - `just docker run -- python -m asset_converter model robot.urdf --target mujoco -o OUT` 会生成 `OUT/robot.xml`，并复制模型引用的网格文件。
-- `--package NAME=PATH` 对应 `package://NAME` 的根目录，可重复。
+- Isaac、Gazebo 和 MuJoCo 均支持 `.urdf`、`.urdf.xacro` 和 `.xacro`。转换镜像使用官方 Python 包将 xacro 展开为临时 URDF，再执行预检。普通 URDF 直接进入预检。
+- `--package NAME=PATH` 将 `$(find NAME)` 和 `package://NAME/` 映射到同一个软件包目录。软件包根目录和网格的相对路径以入口模型所在目录为基准。每个软件包分别指定一次。
+- 每个需要覆盖的参数各用一次 `--xacro-arg name:=value`，例如 `--xacro-arg position:=rear --xacro-arg device:=lidar`。省略的参数使用 xacro 声明的默认值。
 - TOML 文件均为可选，不会自动搜索。
 - Exit code：`0` 成功；`1` 转换或验证失败（消息指出文件或字段，不打印 traceback，不留输出）；`2` 用法错误。
 
@@ -65,6 +68,8 @@ bindings = [{ link = "deck", material = "enamel" }]
 在 PhysX 6.2 中，如果 `Cube` 地面的半厚度为 0.025–0.1 m，且宽度至少为 40 m，`UsdGeom.Cylinder` 碰撞体就不会与地面产生接触。使用这种碰撞体的车轮可能空转，机器人无法前进。PhysX 内部的根本原因尚未确认。
 
 建议地面使用 `UsdGeom.Plane`、零厚度的 `UsdGeom.Mesh` 平面，或半厚度至少为 0.25 m 的 `Cube`。如果场景只能使用薄 `Cube` 地面，请启用运行时设置 `/physics/collisionApproximateCylinders=true`。
+
+转换器将 URDF 的 `continuous` 关节导出为旋转关节，不设置有限的角度上下限。关节可以连续转动多圈，但 PhysX 会将返回的角度折回到 ±2π 弧度范围内。
 
 ## Isaac USD 输出结构
 

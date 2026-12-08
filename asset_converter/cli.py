@@ -35,8 +35,8 @@ def _package(value: str) -> tuple[str, str]:
 def _build_parser() -> argparse.ArgumentParser:
     parser = _Parser(prog="python -m asset_converter")
     sub = parser.add_subparsers(dest="command", required=True)
-    m = sub.add_parser("model", help="convert a URDF for the selected simulator")
-    m.add_argument("urdf", help="robot .urdf file")
+    m = sub.add_parser("model", help="convert a URDF or xacro model for the selected simulator")
+    m.add_argument("urdf", help="robot .urdf, .urdf.xacro or .xacro file")
     m.add_argument("--target", required=True,
                    choices=["isaac", "gazebo", "mujoco"],
                    help="simulator backend")
@@ -44,7 +44,9 @@ def _build_parser() -> argparse.ArgumentParser:
                    help="output directory")
     m.add_argument("--package", action="append", type=_package, default=[],
                    metavar="NAME=PATH",
-                   help="package:// root, repeatable")
+                   help="root for package:// and $(find NAME), repeatable")
+    m.add_argument("--xacro-arg", action="append", default=[], metavar="NAME:=VALUE",
+                   help="override a xacro argument, repeatable")
     m.add_argument("--actuation", help="config/actuation.toml")
     m.add_argument("--sensors", help="config/sensors.toml")
     m.add_argument("--contact", help="config/contact.toml")
@@ -62,22 +64,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         return e.code if isinstance(e.code, int) else EXIT_USAGE
 
     try:
-        if args.target == "mujoco":
-            if args.variants is not None:
-                raise ConvertError("--variants requires --target isaac")
-            from asset_converter.backends.mujoco import convert_urdf
-            product = convert_urdf(
-                args.urdf, args.output, packages=dict(args.package),
-                contact=args.contact, actuation=args.actuation,
-                sensors=args.sensors, strict=args.strict,
-            )
-        else:
-            product = convert_model(
-                args.target, args.urdf, args.output,
-                packages=dict(args.package),
-                contact=args.contact, actuation=args.actuation,
-                sensors=args.sensors, variants=args.variants, strict=args.strict,
-            )
+        xacro_args = {}
+        for arg in args.xacro_arg:
+            name, sep, value = arg.partition(":=")
+            if not sep or not name:
+                raise ConvertError(f"--xacro-arg expects NAME:=VALUE, got {arg!r}")
+            xacro_args[name] = value
+        product = convert_model(
+            args.target, args.urdf, args.output, packages=dict(args.package),
+            contact=args.contact, actuation=args.actuation, sensors=args.sensors,
+            variants=args.variants, strict=args.strict, xacro_args=xacro_args,
+        )
     except (ValueError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
         return EXIT_FAILED

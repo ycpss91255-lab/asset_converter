@@ -30,6 +30,18 @@ def test_isaac_ground_contact_limitation(filename):
 
 
 @pytest.mark.parametrize("filename", _READMES)
+def test_readme_documents_physx_continuous_joint_wrapping(filename):
+    readme = (Path(__file__).resolve().parents[1] / filename).read_text(encoding="utf-8")
+    sections = re.split(r"(?=^#{1,6}[ \t]+)", readme, flags=re.MULTILINE)
+    turn = r"(?:2\s*(?:π|pi)|360\s*°)"
+    angle_range = re.compile(rf"(?:±|\+/-)\s*{turn}|[-−]\s*{turn}\s*[,，]\s*\+?\s*{turn}", re.I)
+    assert any(
+        "continuous" in section.lower() and "PhysX" in section and angle_range.search(section)
+        for section in sections
+    ), f"{filename} must document the PhysX ±2π range for continuous joints"
+
+
+@pytest.mark.parametrize("filename", _READMES)
 def test_readme_documents_color_variants(filename):
     readme = (Path(__file__).resolve().parents[1] / filename).read_text(encoding="utf-8")
     assert "--variants" in readme
