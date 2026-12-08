@@ -24,7 +24,12 @@ def test_urdf_effort_limits_only_the_driven_joint(tmp_path, load_mjcf, mode, gai
     urdf = tmp_path / "arm.urdf"
     effort_attr = "" if effort is None else f' effort="{effort}"'
     urdf.write_text(f"""<robot name="arm">
-      <link name="base"/>
+      <link name="base">
+        <inertial><mass value="1"/>
+          <origin xyz="0 0 0" rpy="0 0 0"/>
+          <inertia ixx="0.01" ixy="0" ixz="0" iyy="0.01" iyz="0" izz="0.01"/>
+        </inertial>
+      </link>
       <link name="arm">
         <inertial><mass value="1"/>
           <inertia ixx="0.01" ixy="0" ixz="0" iyy="0.01" iyz="0" izz="0.01"/>
