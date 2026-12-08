@@ -17,7 +17,7 @@ from asset_converter.contact import DEFAULT_FRICTION, ContactError, load_contact
 from asset_converter.convert import ConvertError
 from asset_converter.frontends.actuation import load_actuation
 from asset_converter.frontends.sensors import load_sensors
-from asset_converter.ir.model import Drive
+from asset_converter.ir.model import Drive, Sensor
 from asset_converter.ir.units import check_number
 from asset_converter.preflight import PreflightError, check_urdf, resolve_mesh_uri
 from asset_converter.world_link import WORLD_LINK_NAME, urdf_has_world_link
@@ -186,7 +186,7 @@ def _serialize_model(
 
 def _write_model(
     robot: ET.Element, stage: Path, filename: str, drives: Mapping[str, Drive],
-    contact: str | Path | None,
+    contact: str | Path | None, sensors: tuple[Sensor, ...],
 ) -> None:
     extension = robot.find("mujoco")
     if extension is None:
@@ -197,6 +197,13 @@ def _write_model(
     compiler.attrib.update(angle="radian", discardvisual="false", fusestatic="false",
                            meshdir=str(stage / "meshes"))
     spec = _import_with_base_rule(robot, compiler)
+    for sensor in sensors:
+        if sensor.type == "imu":
+            site = spec.body(sensor.link).add_site(name=sensor.name)
+            for suffix, kind in (("accelerometer", mujoco.mjtSensor.mjSENS_ACCELEROMETER),
+                                 ("gyro", mujoco.mjtSensor.mjSENS_GYRO)):
+                spec.add_sensor(name=f"{sensor.name}_{suffix}", type=kind,
+                                objtype=mujoco.mjtObj.mjOBJ_SITE, objname=site.name)
     model = _serialize_model(spec, robot, drives, contact)
     _apply_joint_properties(model, robot, drives)
     # The MJCF writer rounds to six significant digits. Keep the imported
@@ -265,8 +272,9 @@ def convert_urdf(
     if robot.tag != "robot":
         raise ValueError(f"{urdf}: expected a URDF <robot> root")
     drives = load_actuation(actuation, urdf) if actuation is not None else {}
+    sensor_list = ()
     if sensors is not None:
-        load_sensors(sensors, {link.get("name") for link in robot.findall("link")})
+        sensor_list = load_sensors(sensors, {link.get("name") for link in robot.findall("link")})
 
     filename = urdf.stem + ".xml"
     if out / filename == urdf:
@@ -277,7 +285,7 @@ def convert_urdf(
         stage.mkdir()
         _stage_meshes(robot, urdf.parent, packages or {}, stage / "meshes")
         try:
-            _write_model(robot, stage, filename, drives, contact)
+            _write_model(robot, stage, filename, drives, contact, sensor_list)
         except ConvertError:
             raise
         except (mujoco.FatalError, ValueError) as e:
