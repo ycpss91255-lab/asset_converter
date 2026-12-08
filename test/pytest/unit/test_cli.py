@@ -39,6 +39,71 @@ def test_model_isaac_success(urdf, tmp_path, capsys):
     assert str(out / "r.usda") in capsys.readouterr().out
 
 
+def _isaac_depth_and_drive_args(urdf, out, depth_min, depth_max, armature=None):
+    sensors = urdf.with_name("sensors.toml")
+    sensors.write_text(
+        'schema_version = "1.0"\n[[sensor]]\nname = "front"\ntype = "depth_camera"\n'
+        'link = "base_link"\nupdate_rate_hz = 30\nwidth_px = 640\nheight_px = 480\n'
+        'horizontal_fov_rad = 1.0\nclip_near_m = 0.1\nclip_far_m = 20.0\n'
+        f'depth_min_m = {depth_min}\ndepth_max_m = {depth_max}\n'
+    )
+    actuation = urdf.with_name("actuation.toml")
+    drive = ('schema_version = "1.0"\n[[joint]]\njoint = "rj"\nmode = "position"\n'
+             'kp_Nm_rad = 100\nkd_Nms_rad = 4\n')
+    if armature is not None:
+        drive += f"[joint.extras]\narmature_kgm2 = {armature}\n"
+    actuation.write_text(drive)
+    return ["model", str(urdf), "--target", "isaac", "-o", str(out),
+            "--sensors", str(sensors), "--actuation", str(actuation)]
+
+
+def _isaac_loss_lines(stderr):
+    return [line for line in stderr.splitlines() if line.startswith("conversion-loss:")]
+
+
+def _unsupported(field, value):
+    return (f"conversion-loss: target=isaac status=unsupported field={field} "
+            f"value={value} reason=no-official-usd-attribute")
+
+
+def test_isaac_reports_depth_and_armature_losses_without_changing_usd(urdf, tmp_path, capsys):
+    def convert(out, depth_min, depth_max, armature=None):
+        rc = main(_isaac_depth_and_drive_args(urdf, out, depth_min, depth_max, armature))
+        captured = capsys.readouterr()
+        assert rc == 0, captured.err
+        assert (out / "r.usda").is_file()
+        files = {p.relative_to(out): p.read_bytes() for p in out.rglob("*") if p.is_file()}
+        return files, _isaac_loss_lines(captured.err)
+
+    baseline, depth_losses = convert(tmp_path / "baseline", 0.5, 5.0)
+    actual, combined_losses = convert(tmp_path / "out", 0.25, 7.5, armature=0.012)
+    assert actual == baseline
+    assert depth_losses == [
+        _unsupported("sensor/front.depth_max_m", 5.0),
+        _unsupported("sensor/front.depth_min_m", 0.5),
+    ]
+    assert combined_losses == [
+        _unsupported("sensor/front.depth_max_m", 7.5),
+        _unsupported("sensor/front.depth_min_m", 0.25),
+        _unsupported("joint/rj.armature_kgm2", 0.012),
+    ]
+
+
+def test_isaac_strict_depth_and_armature_losses_leave_no_output(urdf, tmp_path, capsys):
+    out = tmp_path / "out"
+    args = _isaac_depth_and_drive_args(urdf, out, 0.25, 7.5, armature=0.0)
+    inputs = set(tmp_path.iterdir())
+    rc = main([*args, "--strict"])
+    captured = capsys.readouterr()
+    assert rc == 1, captured.err
+    assert set(tmp_path.iterdir()) == inputs
+    assert _isaac_loss_lines(captured.err) == [
+        _unsupported("sensor/front.depth_max_m", 7.5),
+        _unsupported("sensor/front.depth_min_m", 0.25),
+        _unsupported("joint/rj.armature_kgm2", 0.0),
+    ]
+
+
 @pytest.fixture
 def fake_loss_backend(monkeypatch):
     def install(status):

@@ -175,6 +175,8 @@ class Drive:
     kv_Nms_rad: float = None  # N*m*s/rad or N*s/m
     kp_Nm_rad: float = None  # N*m/rad or N/m
     kd_Nms_rad: float = None  # N*m*s/rad or N*s/m
+    # Extras carry source metadata; drive equality still describes mode and gains.
+    extras: dict = field(default_factory=dict, compare=False)
 
     def __post_init__(self):
         if self.mode not in DRIVE_MODES:
@@ -189,6 +191,9 @@ class Drive:
                 _set(self, name, _gain(value, name, required[name]))
             elif value is not None:
                 raise IRError(name, f"not allowed for mode {self.mode!r}")
+        if not isinstance(self.extras, dict):
+            raise IRError("extras", "must be a dict")
+        _set(self, "extras", MappingProxyType(dict(self.extras)))
 
 
 @dataclass(frozen=True)

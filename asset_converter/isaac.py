@@ -104,6 +104,24 @@ def _convert_with_new_registry(urdf, stage, ros_packages) -> Path:
         return Path(message)
 
 
+def _register_losses(report: LossReport, drives, sensors) -> None:
+    for sensor in sensors or ():
+        if sensor.type != "depth_camera":
+            continue
+        for field in ("depth_min_m", "depth_max_m"):
+            report.register(
+                kind="sensor", name=sensor.name, field=field, value=sensor.spec[field],
+                status="unsupported", reason="no-official-usd-attribute",
+            )
+    for name, drive in (drives or {}).items():
+        if "armature_kgm2" in drive.extras:
+            report.register(
+                kind="joint", name=name, field="armature_kgm2",
+                value=drive.extras["armature_kgm2"], status="unsupported",
+                reason="no-official-usd-attribute",
+            )
+
+
 def convert_into(urdf, stage, packages, contact, drives, sensor_list, report: LossReport) -> Path:
     """Convert and post-process inside ``stage``; returns the usda path
     relative to it."""
@@ -120,6 +138,7 @@ def convert_into(urdf, stage, packages, contact, drives, sensor_list, report: Lo
     apply_contact(usd_path, contact)
     if sensor_list is not None:
         apply_sensors(usd_path, sensor_list)
+    _register_losses(report, drives, sensor_list)
     return usd_path.relative_to(stage)
 
 
