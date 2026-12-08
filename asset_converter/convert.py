@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import fcntl
 import os
 import shutil
 import tempfile
 import xml.etree.ElementTree as ET
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Mapping
 
@@ -24,19 +26,46 @@ def _publish(stage: Path, out: Path) -> None:
     """Move the finished staging tree to ``out``.
 
     A missing ``out`` is replaced by the stage in one rename. An existing
-    ``out`` keeps every file it has; only files of the same name are
-    overwritten.
+    ``out`` keeps unrelated entries. If a merge fails, restore overwritten
+    files and remove entries created by this publish.
     """
-    if not out.exists():
-        stage.replace(out)
-        return
-    for src in sorted(stage.rglob("*")):
-        dst = out / src.relative_to(stage)
-        if src.is_dir():
-            dst.mkdir(parents=True, exist_ok=True)
-        else:
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(src), str(dst))
+    with ExitStack() as cleanup:
+        # A failed publish must not undo another publisher's writes.
+        parent = os.open(out.parent, os.O_RDONLY | os.O_DIRECTORY)
+        cleanup.callback(os.close, parent)
+        fcntl.flock(parent, fcntl.LOCK_EX)
+        if not out.exists():
+            stage.replace(out)
+            return
+
+        with ExitStack() as rollback:
+            for src in sorted(stage.rglob("*")):
+                dst = out / src.relative_to(stage)
+                if src.is_dir():
+                    if not dst.is_dir():
+                        dst.mkdir()
+                        rollback.callback(dst.rmdir)
+                    continue
+                if dst.is_dir():
+                    raise IsADirectoryError(f"expected a file at {dst}")
+                if not os.path.lexists(dst):
+                    rollback.callback(dst.unlink, missing_ok=True)
+                    shutil.move(src, dst)
+                    continue
+
+                # Keep the old file readable until its replacement is ready,
+                # including when the output is on a separate mount.
+                tmp = Path(cleanup.enter_context(tempfile.TemporaryDirectory(dir=dst.parent)))
+                backup = tmp / "previous"
+                try:
+                    os.link(dst, backup, follow_symlinks=False)
+                except OSError:
+                    shutil.copy2(dst, backup, follow_symlinks=False)
+                incoming = tmp / "incoming"
+                shutil.move(src, incoming)
+                incoming.replace(dst)
+                rollback.callback(backup.replace, dst)
+            rollback.pop_all()
 
 
 def convert_urdf(
