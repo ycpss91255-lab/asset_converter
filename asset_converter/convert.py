@@ -12,6 +12,7 @@ from typing import Mapping
 from asset_converter.contact import load_contact
 from asset_converter.frontends.actuation import load_actuation
 from asset_converter.frontends.sensors import load_sensors
+from asset_converter.loss_report import LossReport
 from asset_converter.preflight import check_urdf
 
 
@@ -45,6 +46,8 @@ def convert_urdf(
     contact: str | Path | None = None,
     actuation: str | Path | None = None,
     sensors: str | Path | None = None,
+    *,
+    strict: bool = False,
 ) -> Path:
     """Convert a URDF and post-process it. Returns the root usda path.
 
@@ -58,11 +61,16 @@ def convert_urdf(
     ``sensors`` is an optional config/sensors.toml; its sensors are authored
     under their links (SensorsError, before any output, if the file is bad).
 
+    With ``strict=True``, any reported conversion loss raises ConvertError
+    before the staged output is published.
+
     Any failure leaves ``out_dir`` as it was: the work happens in a staging
     dir that is published only when every step succeeded. Files already in
     ``out_dir`` are never deleted (same-named ones are overwritten on success).
     """
-    return convert_model("isaac", urdf_path, out_dir, packages, contact, actuation, sensors)
+    return convert_model(
+        "isaac", urdf_path, out_dir, packages, contact, actuation, sensors, strict=strict,
+    )
 
 
 def convert_model(
@@ -73,6 +81,8 @@ def convert_model(
     contact: str | Path | None = None,
     actuation: str | Path | None = None,
     sensors: str | Path | None = None,
+    *,
+    strict: bool = False,
 ) -> Path:
     """Validate the inputs and publish the selected backend's staged model."""
     if target == "isaac":
@@ -103,7 +113,11 @@ def convert_model(
         umask = os.umask(0)
         os.umask(umask)
         stage.chmod(0o777 & ~umask)
-        rel = convert_into(urdf, stage, packages, contact, drives, sensor_list)
+        report = LossReport(target=target)
+        rel = convert_into(urdf, stage, packages, contact, drives, sensor_list, report)
+        loss_count = report.emit()
+        if strict and loss_count:
+            raise ConvertError(f"strict conversion failed (reported losses: {loss_count})")
         _publish(stage, out)
     finally:
         shutil.rmtree(stage, ignore_errors=True)
