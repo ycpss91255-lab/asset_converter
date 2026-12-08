@@ -13,7 +13,7 @@ from typing import Mapping
 
 import mujoco
 
-from asset_converter.contact import load_contact
+from asset_converter.contact import DEFAULT_FRICTION, ContactError, load_contact
 from asset_converter.convert import ConvertError
 from asset_converter.frontends.actuation import load_actuation
 from asset_converter.frontends.sensors import load_sensors
@@ -78,7 +78,26 @@ def _import_with_base_rule(robot: ET.Element, compiler: ET.Element) -> mujoco.Mj
     return spec
 
 
-def _serialize_joint_units(spec: mujoco.MjSpec, drives: Mapping[str, Drive]) -> ET.Element:
+def _apply_friction(spec: mujoco.MjSpec, contact: str | Path | None) -> None:
+    overrides = load_contact(contact) if contact is not None else {}
+    unused = set(overrides)
+    # MJCF geom friction order and defaults: sliding, torsional, rolling.
+    # https://mujoco.readthedocs.io/en/stable/XMLreference.html#body-geom-friction
+    for body in spec.bodies:
+        sliding = overrides.get(body.name, DEFAULT_FRICTION)
+        for geom in body.geoms:
+            # The URDF importer sets both contact masks to zero on visual geoms.
+            if geom.contype or geom.conaffinity:
+                geom.friction = (sliding, 0.005, 0.0001)
+                unused.discard(body.name)
+    if unused:
+        raise ContactError(f"{contact}: no collision for link(s): {', '.join(sorted(unused))}")
+
+
+def _serialize_model(
+    spec: mujoco.MjSpec, drives: Mapping[str, Drive], contact: str | Path | None,
+) -> ET.Element:
+    _apply_friction(spec, contact)
     model = ET.fromstring(spec.to_xml())
     # to_xml() rounds to six significant digits. Use the imported SI bounds
     # so loading the published MJCF recovers the original joint range.
@@ -87,6 +106,14 @@ def _serialize_joint_units(spec: mujoco.MjSpec, drives: Mapping[str, Drive]) -> 
         bounds = ranges.get(joint.get("name"))
         if bounds is not None:
             joint.set("range", " ".join(str(float(value)) for value in bounds))
+
+    # to_xml() elides default values. Write the full spec vector even for
+    # unnamed geoms, which retain their order within each imported body.
+    for body in model.findall("worldbody") + model.findall("worldbody//body"):
+        spec_body = spec.body(body.get("name", "world"))
+        for geom, element in zip(spec_body.geoms, body.findall("geom"), strict=True):
+            if geom.contype or geom.conaffinity:
+                element.set("friction", " ".join(map(str, geom.friction)))
 
     # MuJoCo servos take SI controls, so per-radian gains pass through directly.
     actuators = model.find("actuator")
@@ -105,6 +132,7 @@ def _serialize_joint_units(spec: mujoco.MjSpec, drives: Mapping[str, Drive]) -> 
 
 def _write_model(
     robot: ET.Element, stage: Path, filename: str, drives: Mapping[str, Drive],
+    contact: str | Path | None,
 ) -> None:
     extension = robot.find("mujoco")
     if extension is None:
@@ -115,7 +143,7 @@ def _write_model(
     compiler.attrib.update(angle="radian", discardvisual="false", fusestatic="false",
                            meshdir=str(stage / "meshes"))
     spec = _import_with_base_rule(robot, compiler)
-    model = _serialize_joint_units(spec, drives)
+    model = _serialize_model(spec, drives, contact)
     # The MJCF writer rounds to six significant digits. Keep the imported
     # mass at full precision so reloading preserves the total URDF mass.
     for body in model.iterfind("./worldbody//body"):
@@ -184,8 +212,6 @@ def convert_urdf(
     drives = load_actuation(actuation, urdf) if actuation is not None else {}
     if sensors is not None:
         load_sensors(sensors, {link.get("name") for link in robot.findall("link")})
-    if contact is not None:
-        load_contact(contact)
 
     filename = urdf.stem + ".xml"
     if out / filename == urdf:
@@ -196,7 +222,7 @@ def convert_urdf(
         stage.mkdir()
         _stage_meshes(robot, urdf.parent, packages or {}, stage / "meshes")
         try:
-            _write_model(robot, stage, filename, drives)
+            _write_model(robot, stage, filename, drives, contact)
         except ConvertError:
             raise
         except (mujoco.FatalError, ValueError) as e:
