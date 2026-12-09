@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+schema_version = "1.0"
+
+[[joint]]
+joint = "tilt"
+mode = "position"
+kp_Nm_rad = 18.0
+kd_Nms_rad = 1.5
