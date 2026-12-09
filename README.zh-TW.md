@@ -59,6 +59,47 @@ name = "white"
 bindings = [{ link = "deck", material = "enamel" }]
 ```
 
+## 場景配置（`scene.toml`）
+
+用 `--target` 選擇 `isaac`、`gazebo` 或 `mujoco`。指令會驗證場景與模型檔案。三個目標的輸出器由 #228 至 #230 追蹤，目前通過驗證後會以結束碼 1 回報尚未實作。
+
+```bash
+just docker run -- python -m asset_converter scene scene.toml --target isaac -o OUT --package sim_asset=/assets
+```
+
+模型路徑相對於 `sim_asset` 掛載根目錄（此例為 `/assets`），預設為目前工作目錄。`package://NAME/path` 依對應的 `--package NAME=PATH` 解析。若套件根目錄使用相對路徑，則以 TOML 檔所在目錄為基準。
+
+```toml
+schema = 1
+
+[robot]
+model = "robots/arm.urdf"
+
+[[objects]]
+name = "crate"
+model = "props/crate.urdf"
+pose = { xyz = [1, 0, 0.5], rpy = [0, 0, 1.57] }
+
+[physics]
+gravity = [0, 0, -9.81]
+step_s = 0.002
+
+[environment]
+ground = true
+
+[[light]]
+name = "lamp"
+type = "spot"
+pose = { xyz = [0, 0, 3], rpy = [0, 0, 0] }
+color_rgb = [1, 0.9, 0.8]
+cast_shadows = true
+outer_angle_rad = 1.0
+```
+
+版本 1 要求整數 `schema = 1` 與一個指定模型檔案的 `[robot]`。每筆選用的 `[[objects]]` 都須指定名稱和模型。機器人、物件與光源均可設定姿態，`xyz` 以公尺為單位，`rpy` 為固定軸 XYZ 旋轉，以弧度為單位。兩個向量預設都為零。重力單位為 m/s²，時間步長以秒為單位且須大於零。範例中的物理參數為預設值，地面預設為 `false`。
+
+每筆 `[[light]]` 須指定名稱、類型（`directional`、`point` 或 `spot`）、三個介於 0 和 1 之間的 RGB 分量，以及布林值 `cast_shadows`。光源方向沿本地 −Z 軸。`outer_angle_rad` 為完整錐角，以弧度為單位且須大於零，僅限聚光燈使用且必填。未知鍵與無效值會回報欄位路徑。
+
 ## Gazebo 感測器
 
 使用 `--sensors` 時，每個感測器都掛在指定的 URDF link 座標系上。world 載入對應的感測器系統後，資料會發布到 `<模型名稱>/<感測器名稱>`。若光達水平掃描有 `N` 個取樣點，角度跨度與整圈的差小於一步（`2π/N`），最後一點的角度為 `min_angle + 2π - 2π/N`。部分掃描保留設定的兩個端點。
