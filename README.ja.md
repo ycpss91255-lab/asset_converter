@@ -82,7 +82,7 @@ bindings = [{ link = "deck", material = "enamel" }]
 
 ## シーンの構成（`scene.toml`）
 
-`--target` で `isaac`、`gazebo`、`mujoco` のいずれかを指定します。コマンドはシーンとモデルファイルを検証します。各ターゲットの出力処理は #228〜#230 で実装予定です。現在は検証に成功すると未実装を示すメッセージを表示し、終了コード 1 を返します。
+`--target` で `isaac`、`gazebo`、`mujoco` のいずれかを指定します。コマンドはシーンとモデルファイルを検証します。MuJoCo は `OUT/scene.xml` を出力し、変換時に失われる情報を `OUT/conversion_report.json` に記録します。
 
 ```bash
 just docker run -- python -m asset_converter scene scene.toml --target isaac -o OUT --package sim_asset=/assets
