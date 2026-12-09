@@ -80,6 +80,47 @@ name = "white"
 bindings = [{ link = "deck", material = "enamel" }]
 ```
 
+## Scene layout (`scene.toml`)
+
+Choose `isaac`, `gazebo` or `mujoco` with `--target`. The command validates the scene and its model files. All three targets currently exit with code 1 after validation while their emitters are pending (#228–#230).
+
+```bash
+just docker run -- python -m asset_converter scene scene.toml --target isaac -o OUT --package sim_asset=/assets
+```
+
+Model paths start at the `sim_asset` mount root (here `/assets`), which defaults to the working directory. A `package://NAME/path` reference uses the matching `--package NAME=PATH`. Relative package roots start at the directory containing the TOML file.
+
+```toml
+schema = 1
+
+[robot]
+model = "robots/arm.urdf"
+
+[[objects]]
+name = "crate"
+model = "props/crate.urdf"
+pose = { xyz = [1, 0, 0.5], rpy = [0, 0, 1.57] }
+
+[physics]
+gravity = [0, 0, -9.81]
+step_s = 0.002
+
+[environment]
+ground = true
+
+[[light]]
+name = "lamp"
+type = "spot"
+pose = { xyz = [0, 0, 3], rpy = [0, 0, 0] }
+color_rgb = [1, 0.9, 0.8]
+cast_shadows = true
+outer_angle_rad = 1.0
+```
+
+Schema 1 requires the integer `schema = 1` and one `[robot]` with a model file. Each optional `[[objects]]` entry requires a name and model. Robots, objects and lights accept a pose with `xyz` in metres and fixed-axis XYZ `rpy` in radians. Both vectors default to zero. Gravity is in m/s² and the positive time step is in seconds. The example shows the physics defaults. Ground defaults to false.
+
+Each `[[light]]` requires a name, a type (`directional`, `point` or `spot`), three RGB components in [0, 1] and an explicit boolean `cast_shadows`. Light direction follows local −Z. Only spot lights accept and require `outer_angle_rad`, the positive full cone angle in radians. Unknown keys and invalid values produce errors with the field path.
+
 ## Gazebo sensors
 
 With `--sensors`, each sensor is mounted in its URDF link frame and publishes on `<model>/<sensor>` when the world loads the corresponding sensor system. For a horizontal lidar scan with `N` samples, a span within one step (`2π/N`) of a full turn uses `min_angle + 2π - 2π/N` as its last angle. Partial scans keep both configured endpoints.
