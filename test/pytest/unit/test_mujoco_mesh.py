@@ -6,6 +6,7 @@ import mujoco
 import pytest
 
 from asset_converter.cli import main
+from asset_converter.preflight import PreflightError, check_urdf
 
 
 _VERTICES = ((0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1))
@@ -48,6 +49,17 @@ def _robot(tmp_path, *package_paths):
 def _convert(urdf, package, out):
     return main(["model", str(urdf), "--target", "mujoco",
                  "--package", f"parts={package}", "-o", str(out)])
+
+
+def test_mujoco_msh_unit_check_uses_scaled_bounds(tmp_path):
+    (tmp_path / "hub.msh").write_bytes(_binary_msh())
+    urdf = _robot(tmp_path, "hub.msh")
+    packages = {"parts": tmp_path}
+    robot = check_urdf(urdf, packages, target="mujoco")
+    robot.find(".//mesh").set("scale", "1000 1000 1000")
+    ET.ElementTree(robot).write(urdf)
+    with pytest.raises(PreflightError, match="hub[.]msh"):
+        check_urdf(urdf, packages, target="mujoco")
 
 
 def test_package_meshes_survive_relocation_and_basename_collisions(tmp_path, load_mjcf):

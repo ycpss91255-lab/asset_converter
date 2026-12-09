@@ -24,6 +24,7 @@ def convert_model(
     xacro_args: Mapping[str, str] | None = None,
     variants: str | Path | None = None,
     strict: bool = False,
+    skip_unit_check: bool = False,
 ) -> Path:
     """Validate the inputs and publish the selected backend's staged model."""
     if variants is not None and target != "isaac":
@@ -32,12 +33,13 @@ def convert_model(
     with model_input(Path(urdf_path), packages, xacro_args) as (urdf, roots):
         backend = get_backend(target)
         backend.prepare_output(urdf, out)
-        model = load_model(target, urdf, roots, contact, actuation, sensors)
+        model = load_model(target, urdf, roots, contact, actuation, sensors,
+                           skip_unit_check=skip_unit_check)
         out.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
             stage = Path(tmp) / "model"
             stage.mkdir()
-            report = LossReport(target)
+            report = LossReport(target, skip_unit_check=skip_unit_check)
             product = backend.write_model(model, stage, report)
             loss_count = report.emit()
             if strict and loss_count:
