@@ -39,7 +39,14 @@ def _scene_stub(target, scene, output):
     raise ConvertError(f"scene target {target} not implemented yet (#228/#229/#230)")
 
 
+def _isaac_scene(scene, output):
+    from asset_converter.scene_isaac import emit_scene
+
+    return emit_scene(scene, output)
+
+
 _SCENE_EMITTERS = {target: partial(_scene_stub, target) for target in _TARGETS}
+_SCENE_EMITTERS["isaac"] = _isaac_scene
 
 
 def _target_and_output(parser):

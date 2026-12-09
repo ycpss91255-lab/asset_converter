@@ -122,7 +122,7 @@ def test_load_scene_reports_invalid_field(scene_file, old, new, parent, field):
         assert parent in str(exc.value)
 
 
-@pytest.mark.parametrize("target", ["isaac", "gazebo", "mujoco"])
+@pytest.mark.parametrize("target", ["gazebo", "mujoco"])
 def test_scene_cli_resolves_packages_and_reaches_target_stub(scene_file, target, capsys):
     scene, root = scene_file
     _replace(scene, '"robots/arm.urdf"', '"package://robots/arm.urdf"')
@@ -134,16 +134,6 @@ def test_scene_cli_resolves_packages_and_reaches_target_stub(scene_file, target,
     assert captured.err == f"error: scene target {target} not implemented yet (#228/#229/#230)\n"
     assert captured.out == ""
     assert not out.exists()
-
-
-def test_scene_cli_accepts_relative_models_at_mount_root(scene_file, monkeypatch, capsys):
-    scene, root = scene_file
-    (root / "layout.toml").write_bytes(scene.read_bytes())
-    monkeypatch.chdir(root)
-    rc = main(["scene", "layout.toml", "--target", "isaac", "-o", "out"])
-    captured = capsys.readouterr()
-    assert rc == 1, captured.err
-    assert captured.err == "error: scene target isaac not implemented yet (#228/#229/#230)\n"
 
 
 @pytest.mark.parametrize(("old", "new", "diagnostic"), [
