@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from asset_converter import validation
+
 
 _READMES = ["README.md", "README.ja.md", "README.zh-CN.md", "README.zh-TW.md"]
 
@@ -18,13 +20,22 @@ def test_readme_documents_unit_check_limits_and_override(filename):
     if not readme.is_file():
         readme = suite.parents[1] / filename
     content = readme.read_text(encoding="utf-8")
-    assert "--skip-unit-check" in content
-    for limit in (
-        r"(?<![\d.])50\s*(?:m(?!m)|公尺|米|メートル)",
-        r"(?<![\d.])(?:1\s*(?:mm|毫米|公釐|ミリメートル)|0\.001\s*(?:m|公尺|米|メートル))",
-        r"(?<![\d.])10[,_ ]?000\s*(?:kg|公斤|千克|キログラム)",
-    ):
-        assert re.search(limit, content, re.I), f"{filename} is missing unit-check limit {limit}"
+    sections = re.split(r"^#{1,6}[ \t]+", content, flags=re.MULTILINE)
+    section = next((part for part in sections if "--skip-unit-check" in part), None)
+    assert section is not None, f"{filename} is missing --skip-unit-check"
+
+    def values(unit):
+        number = r"(?<![\d.])(\d+(?:[,_ ]\d{3})*(?:\.\d+)?)"
+        matches = re.findall(rf"{number}\s*(?:{unit})", section, re.I)
+        return {float(re.sub(r"[,_ ]", "", match)) for match in matches}
+
+    metres = values(r"m(?![a-z])|公尺|米|メートル")
+    millimetres = values(r"mm(?![a-z])|公釐|毫米|ミリメートル")
+    extents = metres | {mm / 1000 for mm in millimetres}
+    assert extents == {validation.MIN_MESH_EXTENT_M, validation.MAX_MESH_EXTENT_M}
+    kilograms = r"(?:kg|公斤|千克|キログラム)"
+    assert validation.MAX_LINK_MASS_KG in values(rf"{kilograms}(?!\s*/)")
+    assert validation.MAX_COLLISION_DENSITY_KG_M3 in values(rf"{kilograms}/m³")
 
 
 @pytest.mark.parametrize("filename", _READMES)
