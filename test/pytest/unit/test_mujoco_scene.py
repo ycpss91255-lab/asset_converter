@@ -50,6 +50,12 @@ def _emit(scene, capsys):
     return Path(captured.out.strip()), captured.err
 
 
+def test_mujoco_scene_output_matches_golden(layout, capsys, assert_golden_tree):
+    product, _ = _emit(layout, capsys)
+    assert product == layout.parent / "out" / "scene.xml"
+    assert_golden_tree("scene-mujoco", product.parent)
+
+
 def _reference_quat(rpy, monkeypatch):
     # Harmonic and Ionic install their bindings for Ubuntu's system Python.
     monkeypatch.setattr(sys, "path", [*sys.path, "/usr/lib/python3/dist-packages"])
