@@ -13,6 +13,7 @@ from typing import Sequence
 
 from asset_converter.convert import ConvertError, convert_model
 from asset_converter.frontends.scene_toml import load_scene
+from asset_converter.scene_gazebo import emit_scene as emit_gazebo_scene
 
 EXIT_OK = 0
 EXIT_FAILED = 1
@@ -40,6 +41,7 @@ def _scene_stub(target, scene, output):
 
 
 _SCENE_EMITTERS = {target: partial(_scene_stub, target) for target in _TARGETS}
+_SCENE_EMITTERS["gazebo"] = emit_gazebo_scene
 
 
 def _target_and_output(parser):

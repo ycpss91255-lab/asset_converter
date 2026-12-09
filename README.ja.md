@@ -82,10 +82,10 @@ bindings = [{ link = "deck", material = "enamel" }]
 
 ## シーンの構成（`scene.toml`）
 
-`--target` で `isaac`、`gazebo`、`mujoco` のいずれかを指定します。コマンドはシーンとモデルファイルを検証します。各ターゲットの出力処理は #228〜#230 で実装予定です。現在は検証に成功すると未実装を示すメッセージを表示し、終了コード 1 を返します。
+`--target` で `isaac`、`gazebo`、`mujoco` のいずれかを指定します。Gazebo では各 `model` にモデルファイルのパス（例 `robots/arm/model.sdf`）を指定します。libsdformat がワールドと参照先のモデルを検証すると、コマンドは `OUT/scene.sdf` を出力します。シーン内のオブジェクト名と光源名は互いに重複しないように指定します。
 
 ```bash
-just docker run -- python -m asset_converter scene scene.toml --target isaac -o OUT --package sim_asset=/assets
+just docker run -- python -m asset_converter scene scene.toml --target gazebo -o OUT --package sim_asset=/assets
 ```
 
 モデルの相対パスは `sim_asset` のマウントルート（例では `/assets`）を基準とし、省略時は作業ディレクトリが基準になります。`package://NAME/path` は対応する `--package NAME=PATH` で解決します。パッケージのルートに相対パスを指定した場合は TOML ファイルのディレクトリが基準です。
@@ -94,11 +94,11 @@ just docker run -- python -m asset_converter scene scene.toml --target isaac -o 
 schema = 1
 
 [robot]
-model = "robots/arm.urdf"
+model = "robots/arm/model.sdf"
 
 [[objects]]
 name = "crate"
-model = "props/crate.urdf"
+model = "props/crate/model.sdf"
 pose = { xyz = [1, 0, 0.5], rpy = [0, 0, 1.57] }
 
 [physics]

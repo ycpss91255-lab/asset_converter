@@ -82,10 +82,10 @@ bindings = [{ link = "deck", material = "enamel" }]
 
 ## Scene layout (`scene.toml`)
 
-Choose `isaac`, `gazebo` or `mujoco` with `--target`. The command validates the scene and its model files. All three targets currently exit with code 1 after validation while their emitters are pending (#228–#230).
+Choose `isaac`, `gazebo` or `mujoco` with `--target`. For Gazebo, point each model entry at its model file, such as `robots/arm/model.sdf`. The command writes `OUT/scene.sdf` after libsdformat validates the world and its includes. Object and light names must be unique across the scene.
 
 ```bash
-just docker run -- python -m asset_converter scene scene.toml --target isaac -o OUT --package sim_asset=/assets
+just docker run -- python -m asset_converter scene scene.toml --target gazebo -o OUT --package sim_asset=/assets
 ```
 
 Model paths start at the `sim_asset` mount root (here `/assets`), which defaults to the working directory. A `package://NAME/path` reference uses the matching `--package NAME=PATH`. Relative package roots start at the directory containing the TOML file.
@@ -94,11 +94,11 @@ Model paths start at the `sim_asset` mount root (here `/assets`), which defaults
 schema = 1
 
 [robot]
-model = "robots/arm.urdf"
+model = "robots/arm/model.sdf"
 
 [[objects]]
 name = "crate"
-model = "props/crate.urdf"
+model = "props/crate/model.sdf"
 pose = { xyz = [1, 0, 0.5], rpy = [0, 0, 1.57] }
 
 [physics]
