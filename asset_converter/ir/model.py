@@ -66,8 +66,10 @@ class Inertial:
     mass: float
     inertia: tuple  # ixx, ixy, ixz, iyy, iyz, izz
     com: tuple = (0.0, 0.0, 0.0)
+    rpy: tuple = (0.0, 0.0, 0.0)  # orientation of the inertia tensor frame
 
     def __post_init__(self):
+        _set(self, "rpy", _vec(self.rpy, 3, "rpy"))
         mass = check_number(self.mass, "mass")
         if mass < 0:
             raise IRError("mass", f"must be >= 0, got {mass}")
@@ -93,12 +95,54 @@ class Inertial:
 
 
 @dataclass(frozen=True)
+class Material:
+    name: str | None
+    rgba: tuple | None = None
+    texture: str | None = None
+
+    def __post_init__(self):
+        if self.rgba is not None:
+            _set(self, "rgba", _vec(self.rgba, 4, "rgba"))
+
+
+@dataclass(frozen=True)
+class Geometry:
+    kind: str
+    filename: str | None = None
+    scale: tuple = (1.0, 1.0, 1.0)
+    size: tuple | None = None
+    radius: float | None = None
+    length: float | None = None
+
+    def __post_init__(self):
+        _set(self, "scale", _vec(self.scale, 3, "scale"))
+        if self.size is not None:
+            _set(self, "size", _vec(self.size, 3, "size"))
+        _set(self, "radius", _opt(self.radius, "radius"))
+        _set(self, "length", _opt(self.length, "length"))
+
+
+@dataclass(frozen=True)
+class Shape:
+    """A visual or collision instance in the link frame."""
+
+    name: str | None
+    origin: Pose
+    geometry: Geometry | None
+    material: Material | None = None
+
+
+@dataclass(frozen=True)
 class Link:
     name: str
     inertial: Inertial = None
+    visuals: tuple = ()
+    collisions: tuple = ()
 
     def __post_init__(self):
         _name(self.name, "name")
+        _set(self, "visuals", _items(self.visuals, Shape, "visuals"))
+        _set(self, "collisions", _items(self.collisions, Shape, "collisions"))
         if self.inertial is not None and not isinstance(self.inertial, Inertial):
             raise IRError("inertial", "must be an Inertial")
 
@@ -120,6 +164,28 @@ class JointLimit:
 
 
 @dataclass(frozen=True)
+class JointDynamics:
+    damping: float | None = None
+    friction: float | None = None
+
+    def __post_init__(self):
+        _set(self, "damping", _opt(self.damping, "damping"))
+        _set(self, "friction", _opt(self.friction, "friction"))
+
+
+@dataclass(frozen=True)
+class Mimic:
+    joint: str
+    multiplier: float = 1.0
+    offset: float = 0.0
+
+    def __post_init__(self):
+        _name(self.joint, "joint")
+        _set(self, "multiplier", check_number(self.multiplier, "multiplier"))
+        _set(self, "offset", check_number(self.offset, "offset"))
+
+
+@dataclass(frozen=True)
 class Joint:
     name: str
     type: str
@@ -128,6 +194,8 @@ class Joint:
     origin: Pose = field(default_factory=Pose)
     axis: tuple = (1.0, 0.0, 0.0)
     limit: JointLimit = None
+    dynamics: JointDynamics | None = None
+    mimic: Mimic | None = None
 
     def __post_init__(self):
         _name(self.name, "name")
@@ -146,6 +214,10 @@ class Joint:
         _set(self, "axis", tuple(a / norm for a in axis))
         if self.limit is not None and not isinstance(self.limit, JointLimit):
             raise IRError("limit", "must be a JointLimit")
+        if self.dynamics is not None and not isinstance(self.dynamics, JointDynamics):
+            raise IRError("dynamics", "must be JointDynamics")
+        if self.mimic is not None and not isinstance(self.mimic, Mimic):
+            raise IRError("mimic", "must be a Mimic")
 
 
 def _gain(value, name, positive):
@@ -255,9 +327,9 @@ class Robot:
 
         parent_of = {}
         for j in joints:
-            for end in (j.parent, j.child):
-                if end not in link_names:
-                    raise IRError("joints", f"joint {j.name!r} references unknown link {end!r}")
+            for role, name in (("parent", j.parent), ("child", j.child)):
+                if name not in link_names:
+                    raise IRError("joints", f"joint {j.name!r} has unknown {role} link {name!r}")
             if j.child in parent_of:
                 raise IRError("joints", f"link {j.child!r} has more than one parent joint")
             parent_of[j.child] = j.parent

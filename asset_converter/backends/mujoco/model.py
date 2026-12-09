@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import xml.etree.ElementTree as ET
+from copy import deepcopy
 from pathlib import Path
 from typing import Mapping
 
@@ -13,7 +14,7 @@ from asset_converter.backends.mujoco.sensors import check_sensors, write_optical
 from asset_converter.collision_report import report_collision_losses
 from asset_converter.contact import DEFAULT_FRICTION, ContactError
 from asset_converter.errors import ConvertError
-from asset_converter.ir.model import Drive, Sensor
+from asset_converter.ir.model import Robot, Sensor
 from asset_converter.loss_report import LossReport
 from asset_converter.preflight import PreflightError, resolve_mesh_uri
 from asset_converter.validation import check_number
@@ -49,15 +50,13 @@ def _stage_meshes(
         mesh.set("filename", names[path])
 
 
-def _check_moving_inertials(robot: ET.Element, anchored: bool) -> None:
+def _check_moving_inertials(robot: Robot, anchored: bool) -> None:
     welded = set()
     if anchored:
         fixed_children = {}
-        for joint in robot.findall("joint[@type='fixed']"):
-            parent = joint.find("parent")
-            child = joint.find("child")
-            if parent is not None and child is not None:
-                fixed_children.setdefault(parent.get("link"), []).append(child.get("link"))
+        for joint in robot.joints:
+            if joint.type == "fixed":
+                fixed_children.setdefault(joint.parent, []).append(joint.child)
         pending = [WORLD_LINK_NAME]
         while pending:
             name = pending.pop()
@@ -65,19 +64,21 @@ def _check_moving_inertials(robot: ET.Element, anchored: bool) -> None:
                 welded.add(name)
                 pending.extend(fixed_children.get(name, ()))
 
-    for link in robot.findall("link"):
-        name = link.get("name")
-        if name not in welded and link.find("inertial") is None:
+    for link in robot.links:
+        name = link.name
+        if name not in welded and link.inertial is None:
             raise ConvertError(f"moving link '{name}' is missing <inertial>")
 
 
-def _import_with_base_rule(robot: ET.Element, compiler: ET.Element) -> mujoco.MjSpec:
+def _import_with_base_rule(
+    robot: Robot, source_xml: ET.Element, compiler: ET.Element,
+) -> mujoco.MjSpec:
     anchored = urdf_has_world_link(robot)
     _check_moving_inertials(robot, anchored)
     # Use only URDF inertials, including on links welded to another body.
     compiler.attrib.update(balanceinertia="false", boundmass="0", boundinertia="0",
                            inertiafromgeom="false", settotalmass="-1")
-    spec = mujoco.MjSpec.from_string(ET.tostring(robot, encoding="unicode"))
+    spec = mujoco.MjSpec.from_string(ET.tostring(source_xml, encoding="unicode"))
     if not anchored:
         roots = spec.worldbody.bodies
         if len(roots) != 1:
@@ -111,10 +112,10 @@ def force_range_attrs(effort: float | None) -> dict[str, str]:
 
 
 def _apply_joint_properties(
-    model: ET.Element, robot: ET.Element, drives: Mapping[str, Drive],
+    model: ET.Element, robot: Robot, source_xml: ET.Element,
 ) -> None:
     joints = {joint.get("name"): joint for joint in model.iterfind("./worldbody//joint")}
-    for name, drive in drives.items():
+    for name, drive in robot.drives.items():
         if name not in joints:
             raise ValueError(f"drive target {name!r} is missing from the imported model")
         if "armature_kgm2" in drive.extras:
@@ -125,19 +126,21 @@ def _apply_joint_properties(
             joints[name].set("armature", str(armature))
 
     # The URDF importer can discard equal bounds as if they were absent.
-    for source in robot.findall("joint"):
-        name = source.get("name")
+    for source, element in zip(robot.joints, source_xml.findall("joint"), strict=True):
+        name = source.name
         joint = joints.get(name)
         if joint is None:
             continue
-        limit = source.find("limit")
-        if source.get("type") == "continuous":
+        limit = source.limit
+        if source.type == "continuous":
             joint.attrib.pop("range", None)
-        elif source.get("type") in ("revolute", "prismatic") and limit is not None:
-            lower, upper = limit.get("lower"), limit.get("upper")
-            if lower is not None and upper is not None and float(lower) >= float(upper):
-                raise ValueError(f"joint {name!r} needs lower < upper, got [{lower}, {upper}]")
-        dynamics = source.find("dynamics")
+        elif source.type in ("revolute", "prismatic") and limit is not None:
+            if limit.lower is not None and limit.lower == limit.upper:
+                bounds = element.find("limit").attrib
+                raise ValueError(f"joint {name!r} needs lower < upper, got "
+                                 f"[{bounds['lower']}, {bounds['upper']}]")
+        # These fields are copied verbatim to MJCF, including numeric spelling.
+        dynamics = element.find("dynamics")
         if dynamics is not None:
             for attr, mjcf_attr in (("damping", "damping"), ("friction", "frictionloss")):
                 if attr in dynamics.attrib:
@@ -147,24 +150,14 @@ def _apply_joint_properties(
         joint.set("limited", "true" if "range" in joint.attrib else "false")
 
 
-def _actuator_elements(robot: ET.Element, drives: Mapping[str, Drive]) -> list[ET.Element]:
-    limits = {
-        joint.attrib["name"]: joint.find("limit[@effort]")
-        for joint in robot.findall("joint[@name]")
-    }
+def _actuator_elements(robot: Robot) -> list[ET.Element]:
+    limits = {joint.name: joint.limit for joint in robot.joints}
     elements = []
-    for name, drive in drives.items():
+    for name, drive in robot.drives.items():
         if drive.mode == "passive":
             continue
-        limit = limits.get(name)
-        raw_effort = limit.attrib["effort"] if limit is not None else None
-        try:
-            effort = float(raw_effort) if raw_effort is not None else None
-            force_range = force_range_attrs(effort)
-        except ValueError as e:
-            raise ConvertError(
-                f"joint {name!r} effort must be a non-negative number, got {raw_effort!r}"
-            ) from e
+        limit = limits[name]
+        force_range = force_range_attrs(limit.effort if limit is not None else None)
         if drive.mode == "effort":
             # With unit gear the motor control and joint effort have the same units.
             actuator = ET.Element("motor", gear="1", ctrllimited=force_range["forcelimited"])
@@ -209,21 +202,19 @@ def _serialize_model(
 
 
 def _write_model(
-    robot: ET.Element, stage: Path, filename: str, drives: Mapping[str, Drive],
-    contact: Mapping[str, float], sensors: tuple[Sensor, ...],
+    robot: Robot, source_xml: ET.Element, stage: Path, filename: str, contact: Mapping[str, float],
 ) -> None:
-    extension = robot.find("mujoco")
+    extension = source_xml.find("mujoco")
     if extension is None:
-        extension = ET.SubElement(robot, "mujoco")
+        extension = ET.SubElement(source_xml, "mujoco")
     compiler = extension.find("compiler")
     if compiler is None:
         compiler = ET.SubElement(extension, "compiler")
     compiler.attrib.update(angle="radian", discardvisual="false", fusestatic="false",
                            meshdir=str(stage / "meshes"))
-    # Validate raw effort before the URDF importer can reject it without the joint name.
-    actuator_elements = _actuator_elements(robot, drives)
-    spec = _import_with_base_rule(robot, compiler)
-    for sensor in sensors:
+    actuator_elements = _actuator_elements(robot)
+    spec = _import_with_base_rule(robot, source_xml, compiler)
+    for sensor in robot.sensors:
         if sensor.type == "imu":
             site = spec.body(sensor.link).add_site(name=sensor.name)
             for suffix, kind in (("accelerometer", mujoco.mjtSensor.mjSENS_ACCELEROMETER),
@@ -231,8 +222,8 @@ def _write_model(
                 spec.add_sensor(name=f"{sensor.name}_{suffix}", type=kind,
                                 objtype=mujoco.mjtObj.mjOBJ_SITE, objname=site.name)
     model = _serialize_model(spec, actuator_elements, contact)
-    write_optical_sensors(model, sensors)
-    _apply_joint_properties(model, robot, drives)
+    write_optical_sensors(model, robot.sensors)
+    _apply_joint_properties(model, robot, source_xml)
     # The MJCF writer rounds to six significant digits. Keep the imported
     # mass at full precision so reloading preserves the total URDF mass.
     for body in model.iterfind("./worldbody//body"):
@@ -252,13 +243,14 @@ def _write_model(
 
 def write_model(model, stage, report):
     urdf, robot = model.urdf, model.robot
-    sensors = model.sensors or ()
-    _register_losses(robot, sensors, report)
+    source_xml = deepcopy(model.source_xml)
+    # The loss report retains the original spelling of the velocity limit.
+    _register_losses(source_xml, robot.sensors, report)
     report_collision_losses(model.contact.collisions, report, urdf.parent, model.packages)
     filename = urdf.stem + ".xml"
-    _stage_meshes(robot, urdf.parent, model.packages or {}, stage / "meshes")
+    _stage_meshes(source_xml, urdf.parent, model.packages or {}, stage / "meshes")
     try:
-        _write_model(robot, stage, filename, model.drives or {}, model.contact.friction, sensors)
+        _write_model(robot, source_xml, stage, filename, model.contact.friction)
     except ConvertError:
         raise
     except (mujoco.FatalError, ValueError) as e:

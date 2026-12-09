@@ -16,6 +16,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from asset_converter.ir.model import Robot
+
 if TYPE_CHECKING:
     from pxr import Usd
 
@@ -27,11 +29,19 @@ class WorldLinkError(ValueError):
     """The URDF violates the world link rules."""
 
 
-def urdf_has_world_link(urdf_path: str | Path | ET.Element) -> bool:
-    """Return True if the URDF file or parsed root declares a link named ``world``.
+def urdf_has_world_link(urdf_path: str | Path | ET.Element | Robot) -> bool:
+    """Return True if the URDF file, parsed root or Robot declares a link named ``world``.
 
     Raises WorldLinkError if that link has inertial/visual/collision elements.
     """
+    if isinstance(urdf_path, Robot):
+        for link in urdf_path.links:
+            if link.name == WORLD_LINK_NAME:
+                children = (link.inertial, link.visuals, link.collisions)
+                _check_world_children([tag for tag, child in zip(_FORBIDDEN_CHILDREN, children)
+                                       if child])
+                return True
+        return False
     if isinstance(urdf_path, ET.Element):
         root = urdf_path
     else:
@@ -46,11 +56,13 @@ def urdf_has_world_link(urdf_path: str | Path | ET.Element) -> bool:
             continue
         found = True
         bad = [c for c in _FORBIDDEN_CHILDREN if link.find(c) is not None]
-        if bad:
-            raise WorldLinkError(
-                f"'{WORLD_LINK_NAME}' link must be empty, found: {', '.join(bad)}"
-            )
+        _check_world_children(bad)
     return found
+
+
+def _check_world_children(bad):
+    if bad:
+        raise WorldLinkError(f"'{WORLD_LINK_NAME}' link must be empty, found: {', '.join(bad)}")
 
 
 def find_synthetic_root_joint(stage: Usd.Stage) -> Usd.Prim | None:
@@ -92,7 +104,7 @@ def remove_synthetic_root_joint(stage: Usd.Stage) -> bool:
     return True
 
 
-def apply_world_link_rule(urdf_path: str | Path, usd_path: str | Path) -> bool:
+def apply_world_link_rule(urdf_path: str | Path | Robot, usd_path: str | Path) -> bool:
     """Apply the world link rule to converter output, saving edited layers.
 
     Returns True if ``root_joint`` was removed (floating base).
