@@ -3,6 +3,7 @@ import shutil
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 import pytest
 
@@ -73,6 +74,22 @@ def test_sdf_preserves_urdf_physics(gazebo_model, tmp_path):
     for tag in ("limit", "dynamics"):
         for field, value in urdf.find(f"joint[@name='elbow']/{tag}").attrib.items():
             assert float(axis.findtext(f"{tag}/{field}")) == pytest.approx(float(value))
+
+
+@pytest.mark.parametrize(("ixx", "effort"), [(0.075, 12), (0.08, 17.25)],
+                         ids=["edited-inertia", "edited-effort"])
+def test_sdf_tracks_urdf_inertia_and_effort(gazebo_model, tmp_path, ixx, effort):
+    tree = ET.parse(gazebo_model)
+    tree.find("link[@name='forearm']/inertial/inertia").set("ixx", str(ixx))
+    tree.find("joint[@name='elbow']/limit").set("effort", str(effort))
+    tree.write(gazebo_model)
+
+    # With a sensor, Gazebo imports the parsed URDF tree prepared for sensor mounts.
+    imu = Path(__file__).resolve().parents[1] / "fixtures" / "gazebo" / "imu.toml"
+    product = convert_model("gazebo", gazebo_model, tmp_path / "out", sensors=imu)
+    model = ET.parse(product).find("model")
+    assert float(model.findtext("link[@name='forearm']/inertial/inertia/ixx")) == pytest.approx(ixx)
+    assert float(model.findtext("joint[@name='elbow']/axis/limit/effort")) == pytest.approx(effort)
 
 
 @pytest.mark.parametrize("defect", ["missing-inertial", "unknown-child"])
