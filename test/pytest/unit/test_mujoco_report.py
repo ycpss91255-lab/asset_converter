@@ -123,9 +123,11 @@ range_max_m = 50
     out = tmp_path / "out"
     result = _convert(rig, out, "--sensors", sensors)
     assert result.returncode == 1, result.stderr
-    assert "unsupported" in result.stderr.lower()
-    assert "scanner" in result.stderr
-    assert "3d_lidar" in result.stderr.lower().replace(" ", "_")
+    assert result.stderr == (
+        "error: UNSUPPORTED 3d_lidar 'scanner': MJCF has no multi-channel lidar; "
+        "compiling individual rays scales quadratically (280 s for 1800 x 16 rays)\n"
+        "Benchmark: https://github.com/ycpss91255-lab/asset_converter/issues/144\n"
+    )
     assert result.stdout == ""
     assert not out.exists()
 

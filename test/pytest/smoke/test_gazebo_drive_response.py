@@ -40,7 +40,7 @@ def _joint_states(output, count):
     return samples
 
 
-def _drive_response(tmp_path, mode, gains, command, target):
+def _drive_response(tmp_path, mode, gains, command=None, target=None):
     deadline = time.monotonic() + 27
     out = tmp_path / "models"
     env = {**os.environ, "GZ_PARTITION": uuid.uuid4().hex, "GZ_SIM_RESOURCE_PATH": str(out)}
@@ -75,10 +75,11 @@ def _drive_response(tmp_path, mode, gains, command, target):
             while STATE not in run("gz", "topic", "-l").splitlines():
                 assert server.poll() is None, "gz sim exited before advertising joint state"
                 time.sleep(0.1)
-            # Seeing the included model's joint at rest also establishes readiness.
-            assert sample(1)[0] == pytest.approx((0, 0), abs=1e-6)
-            topic = f"/model/rotor/joint/rotor-shaft/{command}"
-            run("gz", "topic", "-t", topic, "-m", "gz.msgs.Double", "-p", f"data: {target}")
+            if command is not None:
+                # Seeing the included model's joint at rest also establishes readiness.
+                assert sample(1)[0] == pytest.approx((0, 0), abs=1e-6)
+                topic = f"/model/rotor/joint/rotor-shaft/{command}"
+                run("gz", "topic", "-t", topic, "-m", "gz.msgs.Double", "-p", f"data: {target}")
             # JointStatePublisher emits once per 10 ms physics step.
             return sample(151)
         except (AssertionError, subprocess.SubprocessError) as exc:
@@ -109,8 +110,18 @@ def test_velocity_drive_reaches_target_speed(tmp_path):
         assert velocity == pytest.approx(target, abs=0.06)
 
 
-def test_effort_drive_accelerates_joint(tmp_path):
-    samples = _drive_response(tmp_path, "effort", "", "cmd_force", 0.1)
+@pytest.mark.parametrize(("mode", "gains"), [
+    pytest.param("position", "kp_Nm_rad = 8\nkd_Nms_rad = 1.6", id="position"),
+    pytest.param("velocity", "kv_Nms_rad = 2", id="velocity"),
+])
+def test_drive_stays_at_rest_without_command(tmp_path, mode, gains):
+    for position, velocity in _drive_response(tmp_path, mode, gains):
+        assert (position, velocity) == pytest.approx((0, 0), abs=1e-6)
+
+
+@pytest.mark.parametrize("direction", [1, -1], ids=["positive", "negative"])
+def test_effort_drive_accelerates_joint(tmp_path, direction):
+    samples = _drive_response(tmp_path, "effort", "", "cmd_force", direction * 0.1)
     start, middle, end = (samples[index][1] for index in (0, 75, 150))
-    assert middle > start + 0.3
-    assert end > middle + 0.3
+    assert direction * (middle - start) > 0.3
+    assert direction * (end - middle) > 0.3

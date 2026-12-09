@@ -82,7 +82,11 @@ bindings = [{ link = "deck", material = "enamel" }]
 
 ## 場景配置（`scene.toml`）
 
-用 `--target` 選擇 `isaac`、`gazebo` 或 `mujoco`。使用 Gazebo 時，每個 `model` 欄位指向模型檔案，例如 `robots/arm/model.sdf`。libsdformat 驗證 world 與引用的模型後，指令會輸出 `OUT/scene.sdf`。場景中的物件與光源名稱必須互不重複。
+用 `--target` 選擇 `isaac`、`gazebo` 或 `mujoco`。指令會驗證場景與模型檔案。場景中的物件與光源名稱必須互不重複。
+
+- 使用 Gazebo 時，每個 `model` 欄位指向模型檔案，例如 `robots/arm/model.sdf`。libsdformat 驗證 world 與引用的模型後，指令會輸出 `OUT/scene.sdf`。
+- MuJoCo 會輸出 `OUT/scene.xml`，並將轉換損失記錄在 `OUT/conversion_report.json`。
+- Isaac 的場景輸出尚未實作，指令會在驗證後回傳結束碼 1（#228）。
 
 ```bash
 just docker run -- python -m asset_converter scene scene.toml --target gazebo -o OUT --package sim_asset=/assets

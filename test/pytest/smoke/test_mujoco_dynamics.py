@@ -79,6 +79,18 @@ def test_effort_torque_accelerates_joint_and_armature(tmp_path, load_mjcf):
     assert data.qacc[0] == pytest.approx(1 / (0.25 + 0.15))
 
 
+def test_prismatic_effort_motor_accelerates_load_along_x(tmp_path, load_mjcf):
+    model = _driven_model(tmp_path, load_mjcf, "effort", "", kind="prismatic")
+    data = mujoco.MjData(model)
+    data.ctrl[0] = 2  # N applied to the 1 kg load
+    mujoco.mj_step(model, data, nstep=10)
+    assert data.qacc[0] == pytest.approx(2.0)
+    distance = data.qpos[0]
+    assert distance > 0
+    mujoco.mj_forward(model, data)
+    assert data.body("load").xpos == pytest.approx([distance, 0, 0])
+
+
 @pytest.mark.parametrize(("friction", "tolerance"), [(0.1, 0.08), (1.0, 0.003)],
                          ids=["slides", "holds"])
 def test_block_friction_on_incline(tmp_path, friction, tolerance):

@@ -82,7 +82,11 @@ bindings = [{ link = "deck", material = "enamel" }]
 
 ## Scene layout (`scene.toml`)
 
-Choose `isaac`, `gazebo` or `mujoco` with `--target`. For Gazebo, point each model entry at its model file, such as `robots/arm/model.sdf`. The command writes `OUT/scene.sdf` after libsdformat validates the world and its includes. Object and light names must be unique across the scene.
+Choose `isaac`, `gazebo` or `mujoco` with `--target`. The command validates the scene and its model files. Object and light names must be unique across the scene.
+
+- For Gazebo, point each model entry at its model file, such as `robots/arm/model.sdf`. The command writes `OUT/scene.sdf` after libsdformat validates the world and its includes.
+- MuJoCo writes `OUT/scene.xml` and records conversion losses in `OUT/conversion_report.json`.
+- Isaac exits with code 1 after validation while its scene emitter is pending (#228).
 
 ```bash
 just docker run -- python -m asset_converter scene scene.toml --target gazebo -o OUT --package sim_asset=/assets

@@ -82,7 +82,11 @@ bindings = [{ link = "deck", material = "enamel" }]
 
 ## シーンの構成（`scene.toml`）
 
-`--target` で `isaac`、`gazebo`、`mujoco` のいずれかを指定します。Gazebo では各 `model` にモデルファイルのパス（例 `robots/arm/model.sdf`）を指定します。libsdformat がワールドと参照先のモデルを検証すると、コマンドは `OUT/scene.sdf` を出力します。シーン内のオブジェクト名と光源名は互いに重複しないように指定します。
+`--target` で `isaac`、`gazebo`、`mujoco` のいずれかを指定します。コマンドはシーンとモデルファイルを検証します。シーン内のオブジェクト名と光源名は互いに重複しないように指定します。
+
+- Gazebo では各 `model` にモデルファイルのパス（例 `robots/arm/model.sdf`）を指定します。libsdformat がワールドと参照先のモデルを検証すると、コマンドは `OUT/scene.sdf` を出力します。
+- MuJoCo は `OUT/scene.xml` を出力し、変換時に失われる情報を `OUT/conversion_report.json` に記録します。
+- Isaac のシーン出力は未実装のため、検証後に終了コード 1 を返します（#228）。
 
 ```bash
 just docker run -- python -m asset_converter scene scene.toml --target gazebo -o OUT --package sim_asset=/assets

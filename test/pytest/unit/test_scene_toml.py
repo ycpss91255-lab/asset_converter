@@ -144,7 +144,8 @@ def test_scene_cli_passes_resolved_models_to_target(scene_file, target, capsys, 
     _replace(scene, '"robots/arm.urdf"', '"package://robots/arm.urdf"')
     out = scene.parent / "out"
 
-    def emit(layout, output):
+    def emit(layout, output, packages):
+        assert packages == {"robots": root / "robots", "sim_asset": root}
         assert Path(layout.robot.model) == root / "robots" / "arm.urdf"
         assert Path(layout.objects[0].model) == root / "props" / "crate.urdf"
         assert Path(output) == out
@@ -156,6 +157,19 @@ def test_scene_cli_passes_resolved_models_to_target(scene_file, target, capsys, 
     captured = capsys.readouterr()
     assert rc == 0, captured.err
     assert captured.out.strip() == str(out / "product")
+
+
+def test_scene_cli_resolves_packages_and_reaches_target_stub(scene_file, capsys):
+    scene, root = scene_file
+    _replace(scene, '"robots/arm.urdf"', '"package://robots/arm.urdf"')
+    out = scene.parent / "out"
+    rc = main(["scene", str(scene), "--target", "isaac", "-o", str(out),
+               "--package", f"robots={root / 'robots'}", "--package", f"sim_asset={root}"])
+    captured = capsys.readouterr()
+    assert rc == 1
+    assert captured.err == "error: scene target isaac not implemented yet (#228/#229/#230)\n"
+    assert captured.out == ""
+    assert not out.exists()
 
 
 def test_scene_cli_accepts_relative_models_at_mount_root(scene_file, monkeypatch, capsys):
