@@ -1,14 +1,15 @@
 import importlib
 import json
 import math
+import os
 import shutil
 import sys
-import warnings
 from pathlib import Path
 
 import mujoco
 import numpy as np
 import pytest
+from pxr import Gf, Usd, UsdGeom
 
 from asset_converter.cli import main
 
@@ -56,25 +57,19 @@ def test_mujoco_scene_output_matches_golden(layout, capsys, assert_golden_tree):
     assert_golden_tree("scene-mujoco", product.parent)
 
 
-def _reference_quat(rpy, monkeypatch):
-    # Harmonic and Ionic install their bindings for Ubuntu's system Python.
-    monkeypatch.setattr(sys, "path", [*sys.path, "/usr/lib/python3/dist-packages"])
-    for module in ("gz.math7", "gz.math8"):
-        try:
-            gz_math = importlib.import_module(module)
-        except ModuleNotFoundError as exc:
-            if exc.name not in ("gz", module):
-                raise
-            continue
-        q = gz_math.Quaterniond(*rpy)
-        return np.array([q.w(), q.x(), q.y(), q.z()])
+def _reference_quat(rpy):
+    module = {"harmonic": "gz.math7", "ionic": "gz.math8"}[os.environ["GZ_DISTRO"]]
+    gz_math = importlib.import_module(module)
+    q = gz_math.Quaterniond(*rpy)
+    print(f"Scene rotation reference: {gz_math.__name__}", flush=True)
+    return np.array([q.w(), q.x(), q.y(), q.z()])
 
-    warnings.warn("gz-math bindings unavailable; using the independent fixed-axis XYZ "
-                  "Euler-to-quaternion formula", stacklevel=2)
-    cr, cp, cy = (math.cos(angle / 2) for angle in rpy)
-    sr, sp, sy = (math.sin(angle / 2) for angle in rpy)
-    return np.array([cr*cp*cy + sr*sp*sy, sr*cp*cy - cr*sp*sy,
-                     cr*sp*cy + sr*cp*sy, cr*cp*sy - sr*sp*cy])
+
+def test_reference_quat_requires_gz_math(monkeypatch):
+    for module in ("gz.math7", "gz.math8"):
+        monkeypatch.setitem(sys.modules, module, None)
+    with pytest.raises(ModuleNotFoundError, match=r"gz\.math[78]"):
+        _reference_quat((0.3, 0.2, 0.1))
 
 
 def test_scene_attaches_models_and_steps_at_initial_poses(layout, capsys):
@@ -107,15 +102,24 @@ def test_scene_attaches_models_and_steps_at_initial_poses(layout, capsys):
             (math.cos(yaw), math.sin(yaw), 0), abs=2e-6)
 
 
-def test_scene_robot_rotation_matches_gz_math(layout, capsys, monkeypatch):
+def test_scene_robot_rotation_matches_gz_math(layout, capsys):
     xml, _ = _emit(layout, capsys)
     model = mujoco.MjModel.from_xml_path(str(xml))
     data = mujoco.MjData(model)
     mujoco.mj_forward(model, data)
     actual = data.xquat[model.body("robot/base").id]
-    expected = _reference_quat((0.3, 0.2, 0.1), monkeypatch)
+    rpy = (0.3, 0.2, 0.1)
+    with capsys.disabled():
+        expected = _reference_quat(rpy)
     # q and -q represent the same rotation.
     assert min(np.linalg.norm(actual - expected), np.linalg.norm(actual + expected)) < 1e-6
+
+    stage = Usd.Stage.CreateInMemory()
+    rotate = UsdGeom.Xform.Define(stage, "/Robot").AddRotateXYZOp()
+    rotate.Set(Gf.Vec3f(*map(math.degrees, rpy)))
+    q = rotate.GetOpTransform(Usd.TimeCode.Default()).ExtractRotationQuat()
+    isaac = np.array([q.GetReal(), *q.GetImaginary()])
+    assert min(np.linalg.norm(isaac - expected), np.linalg.norm(isaac + expected)) < 1e-8
 
 
 def test_scene_directional_and_spot_lights(layout, capsys, load_mjcf):

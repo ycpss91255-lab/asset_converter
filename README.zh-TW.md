@@ -80,6 +80,23 @@ name = "white"
 bindings = [{ link = "deck", material = "enamel" }]
 ```
 
+## 從 SolidWorks 將自己的機器人轉成 USD
+
+1. 從 SolidWorks 將組合件匯出成 URDF 套件。有色外觀請保留含漫反射材質的 DAE 網格。開口必須保留的零件另行匯出碰撞網格。
+2. 整理 URDF 或 xacro 時，確認尺寸使用公尺、質量使用公斤、慣量使用 kg·m²，並核對各關節的轉軸與行程限制。網格路徑應指向套件內的檔案，例如 `package://my_robot/meshes/tray.dae`。
+3. 在 `actuation.toml` 填入受驅動關節的 URDF 名稱、`mode = "position"`、`kp_Nm_rad` 與 `kd_Nms_rad`。在 `contact.toml` 將具名凹形碰撞網格的 `approximation` 設為 `"convex_decomposition"`。
+
+在轉換容器內切換到本儲存庫的根目錄，即可執行傾斜托盤範例。
+
+```bash
+python -m asset_converter model test/pytest/fixtures/tilt_tray/tilt_tray.urdf.xacro \
+    --target isaac --package test_meshes=.. \
+    --actuation test/pytest/fixtures/tilt_tray/actuation.toml \
+    --contact test/pytest/fixtures/tilt_tray/contact.toml -o out/tilt_tray
+```
+
+換成自己的機器人時，請替換模型與 TOML 路徑，並將 `test_meshes=..` 改成網格 URI 中的套件名及其相對於模型的目錄。指令會展開 xacro、檢查網格路徑與質量，並印出根 USD 路徑。範例的根檔是 `out/tilt_tray/tilt_tray.usda`，搬移時須一併保留同層的 `Payload/` 目錄。
+
 ## 場景配置（`scene.toml`）
 
 用 `--target` 選擇 `isaac`、`gazebo` 或 `mujoco`。指令會驗證場景與模型檔案。場景中的物件與光源名稱必須互不重複。

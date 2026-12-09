@@ -1,0 +1,38 @@
+<?xml version="1.0"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<robot name="tilt_tray" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:property name="base_height" value="0.12"/>
+  <link name="base">
+    <inertial>
+      <mass value="2"/>
+      <inertia ixx="0.006" ixy="0" ixz="0" iyy="0.006" iyz="0" izz="0.007"/>
+    </inertial>
+    <visual>
+      <geometry><box size="0.14 0.14 ${base_height}"/></geometry>
+    </visual>
+    <!-- A colored triangular index mark on the top of the stand. -->
+    <visual>
+      <origin xyz="-0.06 -0.06 ${base_height / 2 + 0.001}"/>
+      <geometry><mesh filename="package://test_meshes/dae/red_cube.dae" scale="0.04 0.04 0.04"/></geometry>
+    </visual>
+    <collision>
+      <geometry><box size="0.14 0.14 ${base_height}"/></geometry>
+    </collision>
+  </link>
+  <link name="tray">
+    <inertial>
+      <origin xyz="0 0 0.025"/>
+      <mass value="0.5"/>
+      <inertia ixx="0.002" ixy="0" ixz="0" iyy="0.008" iyz="0" izz="0.009"/>
+    </inertial>
+    <visual><geometry><mesh filename="package://test_meshes/cavity.obj"/></geometry></visual>
+    <collision name="channel">
+      <geometry><mesh filename="package://test_meshes/cavity.obj"/></geometry>
+    </collision>
+  </link>
+  <joint name="tilt" type="revolute">
+    <parent link="base"/><child link="tray"/>
+    <origin xyz="0 0 ${base_height}"/><axis xyz="0 1 0"/>
+    <limit lower="-0.25" upper="0.25" effort="10" velocity="2"/>
+  </joint>
+</robot>

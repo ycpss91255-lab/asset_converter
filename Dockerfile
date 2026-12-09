@@ -347,12 +347,19 @@ USER root
 # Gazebo CLI for headless tests on Ubuntu 24.04. Use --build-arg GZ_DISTRO=ionic
 # to install Ionic in place of the default Harmonic release.
 ARG GZ_DISTRO=harmonic
+ENV GZ_DISTRO=${GZ_DISTRO}
 RUN curl -fsSL https://packages.osrfoundation.org/gazebo.gpg -o /usr/share/keyrings/pkgs-osrf-archive-keyring.gpg \
     && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/pkgs-osrf-archive-keyring.gpg] https://packages.osrfoundation.org/gazebo/ubuntu-stable noble main" > /etc/apt/sources.list.d/gazebo-stable.list \
     && for attempt in 1 2 3; do \
+        case "${GZ_DISTRO}" in \
+            harmonic) gz_math_package=python3-gz-math7 ;; \
+            ionic) gz_math_package=python3-gz-math8 ;; \
+            *) echo "Unsupported GZ_DISTRO: ${GZ_DISTRO}" >&2; exit 1 ;; \
+        esac; \
         apt-get update -o Acquire::Retries=3 --error-on=any && \
             apt-get install -o Acquire::Retries=3 -y --no-install-recommends \
                 "gz-${GZ_DISTRO}" \
+                "${gz_math_package}" \
                 libegl1 \
                 libgl1-mesa-dri && break; \
         status=$?; \
@@ -360,7 +367,8 @@ RUN curl -fsSL https://packages.osrfoundation.org/gazebo.gpg -o /usr/share/keyri
         sleep 3; \
     done \
     && if [ "${GZ_DISTRO}" = ionic ]; then apt-get install -y --no-install-recommends sdformat15-cli; fi \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && echo /usr/lib/python3/dist-packages > /opt/venv/lib/python3.12/site-packages/gz-math.pth
 
 # Lint tools (from pre-built test-tools image; see TEST_TOOLS_IMAGE at top)
 COPY --from=test-tools-stage /usr/local/bin/shellcheck /usr/local/bin/shellcheck
