@@ -118,28 +118,45 @@ def _field(message, name):
     return match[1]
 
 
-def test_stationary_imu_publishes_gravity_at_configured_rate(sample_sensor):
-    count = 10
-    imu, messages = sample_sensor("imu", count=count)
-    accelerations = re.findall(r"^linear_acceleration \{([^}]*)\}", messages, re.MULTILINE)
-    assert len(accelerations) == count
-    for acceleration in accelerations:
+def _assert_stationary_imu_window(messages, count, update_rate_hz):
+    samples = re.split(r"^header \{", messages, flags=re.MULTILINE)[1:]
+    assert len(samples) >= count
+    times_ns = []
+    for sample in samples[:count]:
+        acceleration, = re.findall(r"^linear_acceleration \{([^}]*)\}", sample, re.MULTILINE)
         # Protobuf text omits zero-valued scalar components.
         axes = dict(re.findall(r"\b([xyz]): (\S+)", acceleration))
         assert [float(axes.get(axis, 0)) for axis in "xyz"] == pytest.approx([0, 0, 9.81], abs=0.05)
 
-    stamps = re.findall(r"\bstamp \{([^}]*)\}", messages)
-    assert len(stamps) == count
-    times_ns = []
-    for stamp in stamps:
+        stamp, = re.findall(r"\bstamp \{([^}]*)\}", sample)
         parts = dict(re.findall(r"\b(sec|nsec): (\d+)", stamp))
         times_ns.append(int(parts.get("sec", 0)) * 1_000_000_000 + int(parts.get("nsec", 0)))
     assert all(later > earlier for earlier, later in zip(times_ns, times_ns[1:]))
     # Subscription can begin between scheduled updates. Measure eight full
     # periods after the first interval, within one physics step over the window.
     elapsed_ns = times_ns[-1] - times_ns[1]
-    expected_ns = (count - 2) * 1_000_000_000 / imu["update_rate_hz"]
+    expected_ns = (count - 2) * 1_000_000_000 / update_rate_hz
     assert elapsed_ns == pytest.approx(expected_ns, abs=1_000_000)
+
+
+def test_stationary_imu_publishes_gravity_at_configured_rate(sample_sensor):
+    count = 10
+    imu, messages = sample_sensor("imu", count=count)
+    _assert_stationary_imu_window(messages, count, imu["update_rate_hz"])
+
+
+def test_stationary_imu_uses_first_ten_messages_when_eleven_arrive():
+    # The extra sample is late and has no gravity signal.
+    stamps_ns = [sample * 8_000_000 for sample in range(10)] + [88_000_000]
+    messages = "\n".join(
+        "header {\n  stamp {\n    sec: 1\n"
+        f"    nsec: {stamp_ns}\n"
+        "  }\n}\nlinear_acceleration {\n"
+        f"  z: {9.81 if index < 10 else 0}\n"
+        "}\n"
+        for index, stamp_ns in enumerate(stamps_ns)
+    )
+    _assert_stationary_imu_window(messages, count=10, update_rate_hz=125)
 
 
 def test_planar_lidar_publishes_configured_scan(sample_sensor):
