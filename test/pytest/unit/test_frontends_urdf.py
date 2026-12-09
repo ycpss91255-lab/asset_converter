@@ -1,7 +1,9 @@
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
 
+from asset_converter.errors import ConvertError
 from asset_converter.ir.model import Inertial, JointLimit, Pose, Robot
 
 
@@ -147,6 +149,26 @@ def test_load_model_reports_malformed_urdf_path(tmp_path):
     source = tmp_path / "broken.urdf"
     source.write_text('<robot name="broken"><link name="base"></robot>')
     with pytest.raises(ValueError, match=r"broken\.urdf"):
+        load_model(source)
+
+
+@pytest.mark.parametrize("endpoint", ["parent", "child"])
+def test_load_model_rejects_unknown_joint_link(gazebo_model, endpoint):
+    from asset_converter.frontends.urdf import load_model
+
+    tree = ET.parse(gazebo_model)
+    tree.find(f"joint[@name='elbow']/{endpoint}").set("link", "missing")
+    tree.write(gazebo_model)
+    with pytest.raises(ConvertError, match=rf"joint 'elbow' has unknown {endpoint} link 'missing'"):
+        load_model(gazebo_model)
+
+
+def test_load_model_rejects_duplicate_link_name(tmp_path):
+    from asset_converter.frontends.urdf import load_model
+
+    source = tmp_path / "duplicate.urdf"
+    source.write_text('<robot name="rig"><link name="base"/><link name="base"/></robot>')
+    with pytest.raises(ConvertError, match="links: duplicate name 'base'"):
         load_model(source)
 
 

@@ -167,6 +167,24 @@ def test_world_link_selects_base_joint_and_preserves_mass(tmp_path, load_mjcf, a
     assert model.body("forearm").inertia == pytest.approx([0.1, 0.1, 0.1])
 
 
+@pytest.mark.parametrize(("ixx", "effort"), [(0.075, 10), (0.1, 17.25)],
+                         ids=["edited-inertia", "edited-effort"])
+def test_mjcf_tracks_urdf_inertia_and_effort(tmp_path, load_mjcf, ixx, effort):
+    robot = ET.fromstring(_ROBOT)
+    robot.find("link[@name='forearm']/inertial/inertia").set("ixx", str(ixx))
+    robot.find("joint[@name='elbow']/limit").set("effort", str(effort))
+    urdf = tmp_path / "arm.urdf"
+    ET.ElementTree(robot).write(urdf)
+    actuation = _toml(tmp_path, "actuation", _ACTUATION)
+
+    model = load_mjcf(convert_urdf(urdf, tmp_path / "out", actuation=actuation))
+    # MuJoCo stores principal moments. The two other diagonal entries are both 0.1.
+    assert sorted(model.body("forearm").inertia) == pytest.approx((ixx, 0.1, 0.1))
+    motor = model.actuator("elbow").id
+    assert model.actuator_forcelimited[motor]
+    assert model.actuator_forcerange[motor] == pytest.approx((-effort, effort))
+
+
 @pytest.mark.parametrize("name", ["base", "forearm", "marker"])
 def test_moving_link_requires_inertial_before_import(tmp_path, monkeypatch, name):
     robot = ET.fromstring(_ROBOT)
