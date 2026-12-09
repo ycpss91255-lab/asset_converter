@@ -1,6 +1,6 @@
 """Read ``config/sensors.toml`` into IR ``Sensor`` objects (asset_converter#101).
 
-Format (decided in sim_asset#100, per-type fields in sim_asset#102-#106)::
+Inline format (per-type fields in sim_asset#102-#106)::
 
     schema_version = "1.0"
 
@@ -12,6 +12,9 @@ Format (decided in sim_asset#100, per-type fields in sim_asset#102-#106)::
     width_px = 640              # per-type required fields, see _FIELDS
     ...
     [sensor.extras]             # optional, free, never checked
+
+In schema 1.1 each mount has name, link and model. The other fields come
+from <sensor root>/<model>/config/sensor.toml (pending sim_asset#100).
 
 Everything is SI (rad, m, Hz); unit changes for a target happen in the
 writer, not here. Per-type fields land in ``Sensor.spec`` (typed, validated
@@ -25,6 +28,8 @@ from __future__ import annotations
 import math
 import re
 import tomllib
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Collection
 
@@ -34,8 +39,10 @@ from asset_converter.ir.model import SENSOR_TYPES, Sensor
 SUPPORTED_MAJOR = 1
 _SCHEMA = re.compile(r"^(\d+)\.(\d+)$")
 _EPS = 1e-9
-_COMMON = ("name", "type", "link", "update_rate_hz")
+_MOUNT_KEYS = {"name", "link", "model"}
+_SPEC_KEYS = {"type", "update_rate_hz", "extras"}
 _TOP_KEYS = {"schema_version", "sensor"}
+_CLI_SENSOR_ROOT = ContextVar[Path | None]("sensor_root", default=None)
 
 _CAM_INT = ("width_px", "height_px")
 _CAM_REAL = ("horizontal_fov_rad", "clip_near_m", "clip_far_m")
@@ -55,6 +62,16 @@ _FIELDS = {
 
 class SensorsError(ValueError):
     """Invalid sensors.toml or sensors that do not fit the model."""
+
+
+@contextmanager
+def sensor_catalog(root: Path | None):
+    """Select the catalog for one CLI conversion, including calls to load_sensors."""
+    token = _CLI_SENSOR_ROOT.set(root)
+    try:
+        yield
+    finally:
+        _CLI_SENSOR_ROOT.reset(token)
 
 
 def format_errors(label: object, errors: list[str]) -> str:
@@ -87,10 +104,10 @@ def _posint(entry, key, where, errors):
     return None
 
 
-def _check_schema(data, errors):
+def _schema_minor(data, errors) -> int | None:
     if "schema_version" not in data:
         errors.append("schema_version: missing")
-        return
+        return None
     v = data["schema_version"]
     m = _SCHEMA.match(v) if isinstance(v, str) else None
     if m is None:
@@ -100,6 +117,9 @@ def _check_schema(data, errors):
             f"schema_version: major {m.group(1)} is not supported "
             f"(only major {SUPPORTED_MAJOR})"
         )
+    else:
+        return int(m.group(2))
+    return None
 
 
 def _check_ranges(kind, v, where, errors):
@@ -135,7 +155,38 @@ def _check_ranges(kind, v, where, errors):
                 errors.append(f"{where}.{k}: must be in [-pi/2, pi/2], got {v[k]}")
 
 
-def _parse_entry(i, entry, links, seen, errors):
+def _read_toml(path):
+    try:
+        with open(path, "rb") as f:
+            return tomllib.load(f)
+    except OSError as e:
+        raise SensorsError(f"cannot read {path}: {e}") from e
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
+        raise SensorsError(f"{path}: invalid TOML: {e}") from e
+
+
+def _model_spec(entry, sensor_root, where, errors):
+    for key in sorted(entry.keys() - _MOUNT_KEYS):
+        errors.append(f"{where}.{key}: only name, link and model belong in a mount")
+    model = entry.get("model")
+    if not isinstance(model, str) or not model or Path(model).is_absolute():
+        errors.append(f"{where}.model: must be a non-empty relative model path")
+        return None
+    if sensor_root is None:
+        errors.append(f"{where}.model: resolving {model!r} requires --sensor-root")
+        return None
+    try:
+        root = Path(sensor_root).resolve()
+        path = (root / model / "config" / "sensor.toml").resolve()
+        if not path.is_relative_to(root):
+            raise SensorsError(f"{model!r} resolves outside --sensor-root {root}")
+        return _read_toml(path), path
+    except (OSError, RuntimeError, ValueError) as e:
+        errors.append(f"{where}.model: {e}")
+        return None
+
+
+def _parse_entry(i, entry, links, seen, errors, *, referenced, sensor_root):
     name = entry.get("name")
     where = f"sensor[{i}]" + (f" {name!r}" if isinstance(name, str) and name else "")
     n_before = len(errors)
@@ -153,13 +204,22 @@ def _parse_entry(i, entry, links, seen, errors):
     elif links is not None and link not in links:
         errors.append(f"{where}.link: {link!r} is not a link of the URDF")
 
+    allowed = _SPEC_KEYS
+    if referenced:
+        loaded = _model_spec(entry, sensor_root, where, errors)
+        if loaded is None:
+            return None
+        entry, path = loaded
+        where = f"{where} ({path})"
+    else:
+        allowed = allowed | {"name", "link"}
+
     kind = entry.get("type")
     if kind not in SENSOR_TYPES:
         errors.append(f"{where}.type: must be one of {SENSOR_TYPES}, got {kind!r}")
-        allowed = set(_COMMON) | {"extras"}
     else:
         ints, reals = _FIELDS[kind]
-        allowed = set(_COMMON) | set(ints) | set(reals) | {"extras"}
+        allowed = allowed | set(ints) | set(reals)
     for key in sorted(set(entry) - allowed):
         errors.append(f"{where}.{key}: unknown field")
     if "extras" in entry and not isinstance(entry["extras"], dict):
@@ -191,23 +251,21 @@ def _parse_entry(i, entry, links, seen, errors):
 
 
 def load_sensors(
-    path: str | Path, links: Collection[str] | None = None
+    path: str | Path, links: Collection[str] | None = None,
+    *, sensor_root: str | Path | None = None,
 ) -> tuple[Sensor, ...]:
     """Parse and validate sensors.toml -> sensors in file order.
 
-    ``links`` is the set of URDF link names; when given, every sensor's link
-    must be in it. Raises SensorsError listing every problem.
+    When provided, ``links`` must contain each mount's URDF link.
+    Schema 1.1 resolves model paths under ``sensor_root`` or the CLI catalog.
+    Raises SensorsError listing every problem.
     """
-    try:
-        with open(path, "rb") as f:
-            data = tomllib.load(f)
-    except OSError as e:
-        raise SensorsError(f"cannot read {path}: {e}") from e
-    except tomllib.TOMLDecodeError as e:
-        raise SensorsError(f"{path}: invalid TOML: {e}") from e
-
+    if sensor_root is None:
+        sensor_root = _CLI_SENSOR_ROOT.get()
+    data = _read_toml(path)
     errors: list[str] = []
-    _check_schema(data, errors)
+    minor = _schema_minor(data, errors)
+    referenced = minor is not None and minor >= 1
     for key in sorted(set(data) - _TOP_KEYS):
         errors.append(f"{key}: unknown field")
     entries = data.get("sensor", [])
@@ -219,7 +277,8 @@ def load_sensors(
     else:
         seen: set[str] = set()
         for i, entry in enumerate(entries):
-            sensor = _parse_entry(i, entry, links, seen, errors)
+            sensor = _parse_entry(i, entry, links, seen, errors,
+                                  referenced=referenced, sensor_root=sensor_root)
             if sensor is not None:
                 result.append(sensor)
     if errors:

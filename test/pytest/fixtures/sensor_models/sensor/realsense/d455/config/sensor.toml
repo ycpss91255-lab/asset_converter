@@ -1,0 +1,10 @@
+# Provisional fixture layout pending sim_asset#100.
+type = "depth_camera"
+update_rate_hz = 15
+width_px = 640
+height_px = 480
+horizontal_fov_rad = 1.1
+clip_near_m = 0.04
+clip_far_m = 20
+depth_min_m = 0.6
+depth_max_m = 8.5

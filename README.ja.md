@@ -23,7 +23,7 @@ just docker run -- python -m asset_converter model robot.urdf.xacro --target isa
     [--package NAME=PATH]... \
     [--xacro-arg name:=value]... \
     [--actuation config/actuation.toml] \
-    [--sensors config/sensors.toml] \
+    [--sensors config/sensors.toml [--sensor-root DIR]] \
     [--contact config/contact.toml] \
     [--variants config/variants.toml]
 ```
@@ -36,6 +36,21 @@ just docker run -- python -m asset_converter model robot.urdf.xacro --target isa
 - 引数を上書きするには、引数ごとに `--xacro-arg name:=value` を指定します。例えば `--xacro-arg position:=rear --xacro-arg device:=lidar` です。省略した引数には xacro で宣言した既定値が使われます。
 - TOML ファイルはすべて任意で、自動検索はしません。
 - 終了コード：`0` 成功、`1` 変換または検証の失敗（メッセージにファイルまたはフィールドを表示、traceback なし、出力は残さない）、`2` 使い方の誤り。
+
+### センサーモデルの参照
+
+スキーマ 1.1 の各 `[[sensor]]` には、センサー名、xacro 展開後の URDF リンク、`--sensor-root DIR` からの相対モデルパスを指定します。D455 のテストでは `--xacro-arg name:=front_cam` で展開し、次の設定を使います。
+
+```toml
+schema_version = "1.1"
+
+[[sensor]]
+name = "front_cam"
+link = "front_cam_link"
+model = "sensor/realsense/d455"
+```
+
+変換時に `DIR/sensor/realsense/d455/config/sensor.toml` から仕様を読み込みます。モデルファイルのトップレベルにはスキーマ 1.0 と同じ `type`、`update_rate_hz`、種類別のフィールド、任意の `[extras]` を記述します。スキーマ 1.0 では従来どおりロボットのセンサー項目に仕様を直接記述できます。モデルファイルの形式はこのリポジトリのテスト用データに基づく暫定仕様で、sim_asset#100 での確認を待っています。
 
 ### モデルの単位チェック
 

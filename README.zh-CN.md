@@ -23,7 +23,7 @@ just docker run -- python -m asset_converter model robot.urdf.xacro --target isa
     [--package NAME=PATH]... \
     [--xacro-arg name:=value]... \
     [--actuation config/actuation.toml] \
-    [--sensors config/sensors.toml] \
+    [--sensors config/sensors.toml [--sensor-root DIR]] \
     [--contact config/contact.toml] \
     [--variants config/variants.toml]
 ```
@@ -36,6 +36,21 @@ just docker run -- python -m asset_converter model robot.urdf.xacro --target isa
 - 每个需要覆盖的参数各用一次 `--xacro-arg name:=value`，例如 `--xacro-arg position:=rear --xacro-arg device:=lidar`。省略的参数使用 xacro 声明的默认值。
 - TOML 文件均为可选，不会自动搜索。
 - Exit code：`0` 成功；`1` 转换或验证失败（消息指出文件或字段，不打印 traceback，不留输出）；`2` 用法错误。
+
+### 传感器模型引用
+
+在 schema 1.1 中，每个 `[[sensor]]` 指定传感器名称、xacro 展开后的 URDF link，以及相对于 `--sensor-root DIR` 的模型路径。D455 测试用例以 `--xacro-arg name:=front_cam` 展开后使用以下配置。
+
+```toml
+schema_version = "1.1"
+
+[[sensor]]
+name = "front_cam"
+link = "front_cam_link"
+model = "sensor/realsense/d455"
+```
+
+转换器从 `DIR/sensor/realsense/d455/config/sensor.toml` 读取规格。模型文件的顶层沿用 schema 1.0 的 `type`、`update_rate_hz`、各类型专属字段和可选的 `[extras]`。schema 1.0 仍支持直接在机器人的传感器条目中填写规格。模型文件格式目前以本仓库的测试 fixture 为准，待 sim_asset#100 确认。
 
 ### 模型单位检查
 
