@@ -2,17 +2,7 @@
 
 import math
 
-from asset_converter.ir.errors import IRError
-
-
-def check_number(value, field="value"):
-    """Return ``value`` as float; reject bool, non-numbers, nan and inf."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise IRError(field, f"must be a number, got {value!r}")
-    value = float(value)
-    if not math.isfinite(value):
-        raise IRError(field, f"must be finite, got {value!r}")
-    return value
+from asset_converter.validation import check_number
 
 
 def rad_to_deg(value):
