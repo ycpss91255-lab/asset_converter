@@ -1,6 +1,7 @@
 <?xml version="1.0"?>
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <robot name="tilt_tray" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:arg name="portable_geometry" default="false"/>
   <xacro:property name="base_height" value="0.12"/>
   <link name="base">
     <inertial>
@@ -11,10 +12,12 @@
       <geometry><box size="0.14 0.14 ${base_height}"/></geometry>
     </visual>
     <!-- A colored triangular index mark on the top of the stand. -->
-    <visual>
-      <origin xyz="-0.06 -0.06 ${base_height / 2 + 0.001}"/>
-      <geometry><mesh filename="package://test_meshes/dae/red_cube.dae" scale="0.04 0.04 0.04"/></geometry>
-    </visual>
+    <xacro:unless value="$(arg portable_geometry)">
+      <visual>
+        <origin xyz="-0.06 -0.06 ${base_height / 2 + 0.001}"/>
+        <geometry><mesh filename="package://test_meshes/dae/red_cube.dae" scale="0.04 0.04 0.04"/></geometry>
+      </visual>
+    </xacro:unless>
     <collision>
       <geometry><box size="0.14 0.14 ${base_height}"/></geometry>
     </collision>
@@ -26,9 +29,23 @@
       <inertia ixx="0.002" ixy="0" ixz="0" iyy="0.008" iyz="0" izz="0.009"/>
     </inertial>
     <visual><geometry><mesh filename="package://test_meshes/cavity.obj"/></geometry></visual>
-    <collision name="channel">
-      <geometry><mesh filename="package://test_meshes/cavity.obj"/></geometry>
-    </collision>
+    <xacro:unless value="$(arg portable_geometry)">
+      <collision name="channel">
+        <geometry><mesh filename="package://test_meshes/cavity.obj"/></geometry>
+      </collision>
+    </xacro:unless>
+    <xacro:if value="$(arg portable_geometry)">
+      <!-- Same U-channel as cavity.obj, split into a floor and two rims. -->
+      <collision name="channel">
+        <origin xyz="0 0 0.01"/><geometry><box size="0.4 0.2 0.02"/></geometry>
+      </collision>
+      <collision name="left_rim">
+        <origin xyz="-0.19 0 0.06"/><geometry><box size="0.02 0.2 0.08"/></geometry>
+      </collision>
+      <collision name="right_rim">
+        <origin xyz="0.19 0 0.06"/><geometry><box size="0.02 0.2 0.08"/></geometry>
+      </collision>
+    </xacro:if>
   </link>
   <joint name="tilt" type="revolute">
     <parent link="base"/><child link="tray"/>

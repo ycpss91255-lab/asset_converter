@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<robot name="tilt_tray" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:arg name="portable_geometry" default="true"/>
+  <xacro:include filename="tilt_tray.urdf.xacro"/>
+</robot>
