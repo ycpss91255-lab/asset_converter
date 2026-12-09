@@ -322,8 +322,8 @@ def convert_urdf(
     )
 
 
-def convert_prepared_urdf(urdf, out, packages, contact, actuation, sensors, *, strict) -> Path:
-    """Publish the MJCF and loss report, rejecting reported losses in strict mode."""
+def stage_model(urdf, stage, packages, contact=None, actuation=None, sensors=None):
+    """Convert one prepared URDF in a staging directory shared with its meshes."""
     robot = check_urdf(urdf, packages, target="mujoco")
     if robot.tag != "robot":
         raise ValueError(f"{urdf}: expected a URDF <robot> root")
@@ -337,19 +337,26 @@ def convert_prepared_urdf(urdf, out, packages, contact, actuation, sensors, *, s
     report = _conversion_report(robot, sensor_list)
     report_collision_losses(settings.collisions, report, urdf.parent, packages)
     filename = urdf.stem + ".xml"
+    _stage_meshes(robot, urdf.parent, packages or {}, stage / "meshes")
+    try:
+        _write_model(robot, stage, filename, drives, settings.friction, sensor_list)
+    except ConvertError:
+        raise
+    except (mujoco.FatalError, ValueError) as e:
+        raise ValueError(f"cannot convert {urdf}: {e}") from e
+    return stage / filename, report
+
+
+def convert_prepared_urdf(urdf, out, packages, contact, actuation, sensors, *, strict) -> Path:
+    """Publish the MJCF and loss report, rejecting reported losses in strict mode."""
+    filename = urdf.stem + ".xml"
     if urdf in (out / filename, out / _REPORT_FILENAME):
         raise ValueError(f"output would overwrite input URDF {urdf}")
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         stage = Path(tmp) / "model"
         stage.mkdir()
-        _stage_meshes(robot, urdf.parent, packages or {}, stage / "meshes")
-        try:
-            _write_model(robot, stage, filename, drives, settings.friction, sensor_list)
-        except ConvertError:
-            raise
-        except (mujoco.FatalError, ValueError) as e:
-            raise ValueError(f"cannot convert {urdf}: {e}") from e
+        _, report = stage_model(urdf, stage, packages, contact, actuation, sensors)
         loss_count = report.emit()
         if strict and loss_count:
             raise ConvertError(f"strict conversion failed (reported losses: {loss_count})")

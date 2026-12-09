@@ -2,9 +2,12 @@
 
 import json
 import sys
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Literal
+
+
+_Kind = Literal["joint", "sensor", "collision", "light"]
 
 
 @dataclass(frozen=True, order=True)
@@ -12,7 +15,7 @@ class _Loss:
     # Sort by name and field first, including when multiple kinds share a name.
     name: str
     field: str
-    kind: Literal["joint", "sensor", "collision"]
+    kind: _Kind
     status: Literal["unsupported", "approximated"]
     value: str
     reason: str
@@ -24,10 +27,14 @@ class LossReport:
         self._losses: list[_Loss] = []
 
     def register(
-        self, *, kind: Literal["joint", "sensor", "collision"], name: str, field: str,
+        self, *, kind: _Kind, name: str, field: str,
         value: object, status: Literal["unsupported", "approximated"], reason: str,
     ) -> None:
         self._losses.append(_Loss(name, field, kind, status, str(value), reason))
+
+    def include(self, report: "LossReport", *, prefix: str) -> None:
+        """Include a model instance's losses using its attached MJCF names."""
+        self._losses.extend(replace(loss, name=prefix + loss.name) for loss in report._losses)
 
     def write_json(self, path: Path) -> None:
         entries = [asdict(loss) for loss in sorted(self._losses)]

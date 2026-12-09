@@ -82,7 +82,7 @@ bindings = [{ link = "deck", material = "enamel" }]
 
 ## Scene layout (`scene.toml`)
 
-Choose `isaac`, `gazebo` or `mujoco` with `--target`. The command validates the scene and its model files. All three targets currently exit with code 1 after validation while their emitters are pending (#228–#230).
+Choose `isaac`, `gazebo` or `mujoco` with `--target`. The command validates the scene and its model files. The MuJoCo target writes `OUT/scene.xml` and records conversion losses in `OUT/conversion_report.json`.
 
 ```bash
 just docker run -- python -m asset_converter scene scene.toml --target isaac -o OUT --package sim_asset=/assets

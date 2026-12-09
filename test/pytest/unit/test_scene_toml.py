@@ -122,7 +122,7 @@ def test_load_scene_reports_invalid_field(scene_file, old, new, parent, field):
         assert parent in str(exc.value)
 
 
-@pytest.mark.parametrize("target", ["isaac", "gazebo", "mujoco"])
+@pytest.mark.parametrize("target", ["isaac", "gazebo"])
 def test_scene_cli_resolves_packages_and_reaches_target_stub(scene_file, target, capsys):
     scene, root = scene_file
     _replace(scene, '"robots/arm.urdf"', '"package://robots/arm.urdf"')

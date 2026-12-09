@@ -82,7 +82,7 @@ bindings = [{ link = "deck", material = "enamel" }]
 
 ## 場景配置（`scene.toml`）
 
-用 `--target` 選擇 `isaac`、`gazebo` 或 `mujoco`。指令會驗證場景與模型檔案。三個目標的輸出器由 #228 至 #230 追蹤，目前通過驗證後會以結束碼 1 回報尚未實作。
+用 `--target` 選擇 `isaac`、`gazebo` 或 `mujoco`。指令會驗證場景與模型檔案。MuJoCo 會輸出 `OUT/scene.xml`，並將轉換損失記錄在 `OUT/conversion_report.json`。
 
 ```bash
 just docker run -- python -m asset_converter scene scene.toml --target isaac -o OUT --package sim_asset=/assets
