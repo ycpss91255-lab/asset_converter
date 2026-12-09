@@ -23,7 +23,7 @@ just docker run -- python -m asset_converter model robot.urdf.xacro --target isa
     [--package NAME=PATH]... \
     [--xacro-arg name:=value]... \
     [--actuation config/actuation.toml] \
-    [--sensors config/sensors.toml] \
+    [--sensors config/sensors.toml [--sensor-root DIR]] \
     [--contact config/contact.toml] \
     [--variants config/variants.toml]
 ```
@@ -36,6 +36,21 @@ just docker run -- python -m asset_converter model robot.urdf.xacro --target isa
 - 每個要覆寫的參數各用一次 `--xacro-arg name:=value`，例如 `--xacro-arg position:=rear --xacro-arg device:=lidar`。省略的參數會沿用 xacro 宣告的預設值。
 - TOML 檔皆為選填，不會自動搜尋。
 - Exit code：`0` 成功；`1` 轉換或驗證失敗（訊息指出檔案或欄位，不印 traceback，不留輸出）；`2` 用法錯誤。
+
+### 感測器模型參照
+
+在 schema 1.1 中，每個 `[[sensor]]` 指定感測器名稱、xacro 展開後的 URDF link，以及相對於 `--sensor-root DIR` 的模型路徑。D455 測試案例以 `--xacro-arg name:=front_cam` 展開後使用下列設定。
+
+```toml
+schema_version = "1.1"
+
+[[sensor]]
+name = "front_cam"
+link = "front_cam_link"
+model = "sensor/realsense/d455"
+```
+
+轉換器從 `DIR/sensor/realsense/d455/config/sensor.toml` 讀取規格。模型檔的頂層沿用 schema 1.0 的 `type`、`update_rate_hz`、各類型專屬欄位與選填的 `[extras]`。schema 1.0 仍支援直接在機器人的感測器條目填寫規格。模型檔格式目前以本 repo 的測試 fixture 為準，待 sim_asset#100 確認。
 
 ### 模型單位檢查
 

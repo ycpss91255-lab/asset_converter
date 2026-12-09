@@ -23,7 +23,7 @@ just docker run -- python -m asset_converter model robot.urdf.xacro --target isa
     [--package NAME=PATH]... \
     [--xacro-arg name:=value]... \
     [--actuation config/actuation.toml] \
-    [--sensors config/sensors.toml] \
+    [--sensors config/sensors.toml [--sensor-root DIR]] \
     [--contact config/contact.toml] \
     [--variants config/variants.toml]
 ```
@@ -36,6 +36,21 @@ just docker run -- python -m asset_converter model robot.urdf.xacro --target isa
 - Use `--xacro-arg name:=value` once per override, for example `--xacro-arg position:=rear --xacro-arg device:=lidar`. Omitted arguments use the defaults declared in the xacro.
 - The TOML files are optional and are never searched for automatically.
 - Exit codes: `0` success; `1` conversion or validation failure (message names the file or field, no traceback, no output left behind); `2` usage error.
+
+### Sensor model references
+
+In schema 1.1, each `[[sensor]]` gives the mount name, its expanded URDF link and a model path relative to `--sensor-root DIR`. With `--xacro-arg name:=front_cam`, the D455 fixture uses this mount.
+
+```toml
+schema_version = "1.1"
+
+[[sensor]]
+name = "front_cam"
+link = "front_cam_link"
+model = "sensor/realsense/d455"
+```
+
+The converter reads `DIR/sensor/realsense/d455/config/sensor.toml`. The model file contains the schema 1.0 specification fields at the top level, including `type`, `update_rate_hz`, the per-type fields and optional `[extras]`. Schema 1.0 manifests can still specify these fields inline. The model file format is based on repository fixtures and awaits confirmation in sim_asset#100.
 
 ### Model unit checks
 
