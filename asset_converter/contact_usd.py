@@ -69,7 +69,7 @@ def apply_contact(
     elif isinstance(contact, Mapping):
         overrides, errors, index = dict(contact), [], {}
     else:
-        overrides, errors, index = _parse(contact)
+        overrides, errors, index, _ = _parse(contact)
     label = contact if isinstance(contact, (str, Path)) else "contact"
 
     try:

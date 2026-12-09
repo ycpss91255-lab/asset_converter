@@ -16,8 +16,12 @@ from __future__ import annotations
 import math
 import tomllib
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
+
+from asset_converter.frontends.collision import CollisionRules, parse_collision_rules
+from asset_converter.ir.collision import Collision
 
 SCHEMA_VERSION = "1.0"
 DEFAULT_FRICTION = 1.0
@@ -25,7 +29,7 @@ WORLD_LINK = "world"
 MATERIALS_SCOPE = "PhysicsMaterials"
 PHYSICS_PURPOSE = "physics"  # material:binding:physics
 
-_TOP_KEYS = {"schema_version", "link"}
+_TOP_KEYS = {"schema_version", "link", "collision"}
 _LINK_KEYS = {"link", "friction", "extras"}
 
 
@@ -33,7 +37,7 @@ class ContactError(ValueError):
     """Invalid contact.toml or contact/model mismatch (all problems listed)."""
 
 
-def _parse(path: str | Path) -> tuple[dict[str, float], list[str], dict[str, int]]:
+def _parse(path: str | Path) -> tuple[dict[str, float], list[str], dict[str, int], CollisionRules]:
     errors: list[str] = []
     try:
         with open(path, "rb") as f:
@@ -53,13 +57,14 @@ def _parse(path: str | Path) -> tuple[dict[str, float], list[str], dict[str, int
     for key in sorted(set(data) - _TOP_KEYS):
         errors.append(f"{key}: unknown field")
 
+    rules = parse_collision_rules(data.get("collision", {}), errors)
     links = data.get("link", [])
     entries: dict[str, float] = {}
     index: dict[str, int] = {}  # link name -> its [[link]] position
     seen: set[str] = set()
     if not isinstance(links, list) or not all(isinstance(x, dict) for x in links):
         errors.append("link: must be an array of tables ([[link]])")
-        return entries, errors, index
+        return entries, errors, index, rules
 
     for i, entry in enumerate(links):
         where = f"link[{i}]"
@@ -94,7 +99,7 @@ def _parse(path: str | Path) -> tuple[dict[str, float], list[str], dict[str, int
             errors.append(f"{where}.friction: must be finite and >= 0, got {value!r}")
         elif name is not None:
             entries[name] = float(value)
-    return entries, errors, index
+    return entries, errors, index, rules
 
 
 def load_contact(path: str | Path, *, urdf: str | Path | None = None) -> dict[str, float]:
@@ -103,16 +108,39 @@ def load_contact(path: str | Path, *, urdf: str | Path | None = None) -> dict[st
     If a URDF is supplied, each listed link must own a collision in it.
     Raises ContactError listing every problem, each naming its field.
     """
-    entries, errors, index = _parse(path)
-    if urdf is not None and not errors:
-        links = ET.parse(urdf).getroot().findall("link")
-        errors = _link_errors(
-            entries, index, urdf, {link.get("name") for link in links},
-            {link.get("name") for link in links if link.find("collision") is not None},
-        )
+    if urdf is not None:
+        return load_model_contact(path, urdf).friction
+    entries, errors, _, _ = _parse(path)
     if errors:
         raise ContactError(_format(path, errors))
     return entries
+
+
+@dataclass
+class ModelContact:
+    friction: dict[str, float]
+    collisions: dict[str, list[Collision]]
+
+
+def load_model_contact(contact, urdf: ET.Element | str | Path) -> ModelContact:
+    """Resolve friction and collision options against the original link hierarchy."""
+    if isinstance(contact, ModelContact):
+        return contact
+    robot = urdf if isinstance(urdf, ET.Element) else ET.parse(urdf).getroot()
+    if contact is None or isinstance(contact, Mapping):
+        friction, errors, index, rules = dict(contact or {}), [], {}, CollisionRules()
+    else:
+        friction, errors, index, rules = _parse(contact)
+    if errors:
+        raise ContactError(_format(contact, errors))
+    collisions = rules.resolve(robot, errors)
+    errors.extend(_link_errors(
+        friction, index, robot.get("name"), set(collisions),
+        {name for name, shapes in collisions.items() if shapes},
+    ))
+    if errors:
+        raise ContactError(_format(contact, errors))
+    return ModelContact(friction, collisions)
 
 
 def _format(path: object, errors: list[str]) -> str:

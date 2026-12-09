@@ -27,7 +27,8 @@ def check_sensors(sensors: tuple[Sensor, ...], report: LossReport) -> None:
         if sensor.type == "3d_lidar":
             raise ConvertError(
                 f"UNSUPPORTED 3d_lidar {sensor.name!r}: MJCF has no multi-channel lidar; "
-                "compiling individual rays scales quadratically (280 s for 1800 x 16 rays)"
+                "compiling individual rays scales quadratically (280 s for 1800 x 16 rays)\n"
+                "Benchmark: https://github.com/ycpss91255-lab/asset_converter/issues/144"
             )
         if sensor.type == "2d_lidar":
             samples = sensor.spec["samples"]
@@ -62,8 +63,10 @@ def _write_lidar(body: ET.Element, section: ET.Element, sensor: Sensor, sep: str
     count = sensor.spec["samples"]
     replicate = ET.SubElement(body, "replicate", count=str(count), sep=sep,
                               euler=f"0 0 {math.tau / count}")
-    # Rangefinders look along site +Z. Start at link +X and turn about link +Z.
-    ET.SubElement(replicate, "site", name=sensor.name, zaxis="1 0 0")
+    # Site +Z is the ray direction in the link's XY plane before replication.
+    minimum = sensor.spec["min_angle_rad"]
+    ET.SubElement(replicate, "site", name=sensor.name,
+                  zaxis=f"{math.cos(minimum)} {math.sin(minimum)} 0")
     width = len(str(count))  # MJCF pads replicate indices to the width of count.
     for i in range(count):
         ray = f"{sensor.name}{sep}{i:0{width}d}"
