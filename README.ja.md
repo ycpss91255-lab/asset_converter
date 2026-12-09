@@ -114,6 +114,13 @@ python -m asset_converter validate test/pytest/fixtures/tilt_tray/portable.urdf.
     --contact test/pytest/fixtures/tilt_tray/contact.toml > validation.json
 ```
 
+スキーマ 1.1 のセンサー設定でモデルを参照する場合は、変換時と同じ `--sensor-root DIR` を指定します。`validate` は各 `model` に対応する `DIR/<model>/config/sensor.toml` を読み込みます。
+
+```bash
+python -m asset_converter validate robot.urdf --target gazebo \
+    --sensors config/sensors.toml --sensor-root sensor_models > validation.json
+```
+
 既定の対象は `all` です。個別に検証する場合は `isaac`、`gazebo`、`mujoco` のいずれかを指定します。一時ディレクトリに変換したモデルを読み戻し、リンク数、関節数、関節の種類、リンクごとの質量と主慣性モーメント（相対許容誤差 `1e-6`）を比較します。Gazebo が固定関節を統合した場合は、合成重心まわりの慣性と合計質量を使います。
 
 `validation.json` を CI の成果物として保存します。標準エラー出力には対象ごとの要約が表示されます。終了コードは全項目の合格が `0`、変換・読み戻し・比較の失敗が `1`、引数の誤りが `2` です。

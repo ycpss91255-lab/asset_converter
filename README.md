@@ -114,6 +114,13 @@ python -m asset_converter validate test/pytest/fixtures/tilt_tray/portable.urdf.
     --contact test/pytest/fixtures/tilt_tray/contact.toml > validation.json
 ```
 
+If your schema 1.1 sensor file references models, pass the same `--sensor-root DIR` used for conversion. For each `model` entry, `validate` reads `DIR/<model>/config/sensor.toml`.
+
+```bash
+python -m asset_converter validate robot.urdf --target gazebo \
+    --sensors config/sensors.toml --sensor-root sensor_models > validation.json
+```
+
 The default target is `all`. Select `isaac`, `gazebo`, or `mujoco` to check one backend. Each backend converts into a temporary directory. The validator reads the published model and checks link and joint counts, joint types, and each link’s mass and principal moments of inertia (relative tolerance `1e-6`). When Gazebo merges fixed links, the comparison combines their mass and inertia about their shared center of mass.
 
 Archive `validation.json` as a CI artifact. Standard error carries a summary for each target. Exit code `0` means every check passed, `1` means a conversion, readback, or comparison failed, and `2` indicates invalid arguments.
