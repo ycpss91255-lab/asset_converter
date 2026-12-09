@@ -8,11 +8,12 @@ Collects *all* problems before conversion instead of failing on the first:
   and absolute paths)
 * ``package://`` name not present in the package map
 * OBJ whose ``mtllib`` file is missing
+* implausible scaled mesh dimensions, link mass or mass-to-size ratio
 * Isaac link with collision geometry but no positive inertial mass
 * unexpanded xacro expressions (``${...}`` / ``$(...)``) in any attribute
   of the URDF passed to preflight
 
-Pure stdlib; no pxr required.
+No simulator backend or pxr required.
 """
 
 from __future__ import annotations
@@ -23,6 +24,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Literal, Mapping
 from urllib.parse import unquote, urlparse
+
+from asset_converter.validation import unit_problems
 
 SUPPORTED_MESH_EXTENSIONS = (".stl", ".obj", ".dae")
 _MESH_EXTENSIONS_BY_TARGET = {
@@ -91,6 +94,7 @@ def check_urdf(
     packages: Mapping[str, str | Path] | None = None,
     *,
     target: Literal["isaac", "gazebo", "mujoco"] = "isaac",
+    skip_unit_check: bool = False,
 ) -> ET.Element:
     """Return the URDF root or raise PreflightError listing the target's problems."""
     urdf_path = Path(urdf_path)
@@ -109,6 +113,7 @@ def check_urdf(
                     f"unexpanded xacro expression in <{el.tag}> "
                     f"{attr}=\"{value}\" (expand xacro before converting)"
                 )
+    mesh_paths = {}
     for mesh in root.iter("mesh"):
         uri = mesh.get("filename")
         if not uri:
@@ -124,12 +129,16 @@ def check_urdf(
         if not path.is_file():
             problems.append(f"mesh file not found: {uri} ({path})")
             continue
+        if ext in supported_extensions:
+            mesh_paths[mesh] = path
         if ext == ".obj":
             with path.open(errors="surrogateescape") as obj:
                 for line in obj:
                     for mtl in obj_material_libraries(line):
                         if not (path.parent / mtl).is_file():
                             problems.append(f"mtllib '{mtl}' missing for OBJ: {uri}")
+    if not skip_unit_check:
+        problems.extend(unit_problems(root, mesh_paths))
     if target == "isaac":
         for link in root.findall("link[collision]"):
             if not _has_positive_mass(link):

@@ -33,7 +33,6 @@ class _MjcfBackend(Backend):
 
         if urdf in (out / (urdf.stem + ".xml"), out / REPORT_FILENAME):
             raise ValueError(f"output would overwrite input URDF {urdf}")
-        out.parent.mkdir(parents=True, exist_ok=True)
 
     def publish_model(self, stage, out, product, report):
         from asset_converter.backends.mujoco.publish import REPORT_FILENAME, publish_mjcf

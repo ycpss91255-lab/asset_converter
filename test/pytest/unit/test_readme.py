@@ -12,6 +12,22 @@ _READMES = ["README.md", "README.ja.md", "README.zh-CN.md", "README.zh-TW.md"]
 
 
 @pytest.mark.parametrize("filename", _READMES)
+def test_readme_documents_unit_check_limits_and_override(filename):
+    suite = Path(__file__).resolve().parents[1]
+    readme = suite / filename
+    if not readme.is_file():
+        readme = suite.parents[1] / filename
+    content = readme.read_text(encoding="utf-8")
+    assert "--skip-unit-check" in content
+    for limit in (
+        r"(?<![\d.])50\s*(?:m(?!m)|公尺|米|メートル)",
+        r"(?<![\d.])(?:1\s*(?:mm|毫米|公釐|ミリメートル)|0\.001\s*(?:m|公尺|米|メートル))",
+        r"(?<![\d.])10[,_ ]?000\s*(?:kg|公斤|千克|キログラム)",
+    ):
+        assert re.search(limit, content, re.I), f"{filename} is missing unit-check limit {limit}"
+
+
+@pytest.mark.parametrize("filename", _READMES)
 def test_isaac_ground_contact_limitation(filename):
     readme = (Path(__file__).resolve().parents[1] / filename).read_text(encoding="utf-8")
     heading = re.search(r"^(#{1,6})[ \t]+.*Isaac.*$", readme, re.MULTILINE | re.IGNORECASE)

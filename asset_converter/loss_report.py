@@ -22,8 +22,9 @@ class _Loss:
 
 
 class LossReport:
-    def __init__(self, target: str):
+    def __init__(self, target: str, *, skip_unit_check: bool = False):
         self.target = target
+        self.skip_unit_check = skip_unit_check
         self._losses: list[_Loss] = []
 
     def register(
@@ -39,10 +40,15 @@ class LossReport:
     def write_json(self, path: Path) -> None:
         entries = [asdict(loss) for loss in sorted(self._losses)]
         data = {"target": self.target, "entries": entries}
+        if self.skip_unit_check:
+            data["skipped_checks"] = ["unit"]
         path.write_text(json.dumps(data, sort_keys=True, indent=2) + "\n", encoding="utf-8")
 
     def emit(self) -> int:
         """Write one line per loss to stderr and return the number reported."""
+        if self.skip_unit_check:
+            print(f"preflight: target={self.target} unit check skipped (--skip-unit-check)",
+                  file=sys.stderr)
         for loss in sorted(self._losses):
             print(
                 f"conversion-loss: target={self.target} status={loss.status} "

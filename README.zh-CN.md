@@ -37,6 +37,14 @@ just docker run -- python -m asset_converter model robot.urdf.xacro --target isa
 - TOML 文件均为可选，不会自动搜索。
 - Exit code：`0` 成功；`1` 转换或验证失败（消息指出文件或字段，不打印 traceback，不留输出）；`2` 用法错误。
 
+### 模型单位检查
+
+所有后端都会预检视觉网格和碰撞网格。应用 URDF 的 mesh scale 后，如果包围盒任一轴的长度超过 50 m，或三个轴的长度都小于 1 mm，预检会报错。对于以毫米导出的 STL，可设置 `scale="0.001 0.001 0.001"`，将坐标换算为米。
+
+连杆质量超过 10000 kg 时也会报错。如果连杆上每个碰撞体的包围盒体积都可测量且大于零，预检会将连杆质量除以这些体积的总和。比值超过 1,000,000 kg/m³ 时，请检查质量和长度单位。
+
+确认模型尺寸和质量正确后，可在 `model` 中添加 `--skip-unit-check` 跳过单位检查。其余预检照常执行。转换器会将跳过记录写到 stderr，MuJoCo 还会将记录写入 `conversion_report.json`。
+
 ### 碰撞网格近似方式
 
 在 `--contact config/contact.toml` 中，`approximation` 可设为 `convex_hull`（默认）、`convex_decomposition` 或 `none`。具名 URDF 碰撞体的设置优先于连杆设置，其次才采用模型默认值。下例让托盘使用凸分解，只有边缘使用凸包。
