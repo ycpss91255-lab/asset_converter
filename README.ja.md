@@ -80,6 +80,23 @@ name = "white"
 bindings = [{ link = "deck", material = "enamel" }]
 ```
 
+## SolidWorks から自作ロボットを USD に変換する
+
+1. SolidWorks のアセンブリを URDF パッケージとしてエクスポートします。色を残す外観メッシュは拡散色を持つ DAE 形式で保存します。開口部を残したい部品には、衝突判定用のメッシュを別に用意します。
+2. URDF または xacro を整理し、寸法がメートル、質量がキログラム、慣性モーメントが kg·m² であることを確認します。各関節の回転軸と可動範囲を確認し、メッシュを `package://my_robot/meshes/tray.dae` のようなパッケージ内のパスで指定します。
+3. `actuation.toml` に駆動する関節の URDF 名、`mode = "position"`、`kp_Nm_rad`、`kd_Nms_rad` を指定します。`contact.toml` では、名前を付けた凹形状の衝突メッシュに `approximation = "convex_decomposition"` を指定します。
+
+傾斜トレイの例は、変換用コンテナ内のリポジトリルートで実行できます。
+
+```bash
+python -m asset_converter model test/pytest/fixtures/tilt_tray/tilt_tray.urdf.xacro \
+    --target isaac --package test_meshes=.. \
+    --actuation test/pytest/fixtures/tilt_tray/actuation.toml \
+    --contact test/pytest/fixtures/tilt_tray/contact.toml -o out/tilt_tray
+```
+
+自分のロボットではモデルと TOML のパスを差し替え、`test_meshes=..` をメッシュ URI のパッケージ名とモデルからの相対ディレクトリに置き換えます。コマンドは xacro を展開し、メッシュの参照先と質量を検査して、ルート USD のパスを表示します。この例では `out/tilt_tray/tilt_tray.usda` を開きます。移動するときは同じ階層の `Payload/` ディレクトリも一緒に移動してください。
+
 ## Gazebo センサー
 
 `--sensors` を指定すると、各センサーは対応する URDF リンクの座標系に配置されます。ワールドが対応するセンサーシステムを読み込むと、データは `<モデル名>/<センサー名>` に配信されます。水平 LiDAR スキャンのサンプル数が `N` で、走査角と全周との差が 1 ステップ（`2π/N`）未満の場合、最後のサンプルの角度は `min_angle + 2π - 2π/N` です。部分スキャンでは設定した両端の角度を使います。

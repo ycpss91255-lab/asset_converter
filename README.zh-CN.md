@@ -80,6 +80,23 @@ name = "white"
 bindings = [{ link = "deck", material = "enamel" }]
 ```
 
+## 从 SolidWorks 将自己的机器人转换为 USD
+
+1. 从 SolidWorks 将装配体导出为 URDF 包。有颜色的外观网格应保留为带漫反射材质的 DAE 文件。需要保留开口的零件应单独导出碰撞网格。
+2. 整理 URDF 或 xacro 时，确认尺寸使用米、质量使用千克、惯量使用 kg·m²，并核对各关节的转轴和行程限制。网格路径应指向包内的文件，例如 `package://my_robot/meshes/tray.dae`。
+3. 在 `actuation.toml` 中填写驱动关节的 URDF 名称、`mode = "position"`、`kp_Nm_rad` 和 `kd_Nms_rad`。在 `contact.toml` 中将具名凹形碰撞网格的 `approximation` 设为 `"convex_decomposition"`。
+
+在转换容器中切换到仓库根目录，即可运行倾斜托盘示例。
+
+```bash
+python -m asset_converter model test/pytest/fixtures/tilt_tray/tilt_tray.urdf.xacro \
+    --target isaac --package test_meshes=.. \
+    --actuation test/pytest/fixtures/tilt_tray/actuation.toml \
+    --contact test/pytest/fixtures/tilt_tray/contact.toml -o out/tilt_tray
+```
+
+换成自己的机器人时，请替换模型和 TOML 路径，并将 `test_meshes=..` 改为网格 URI 中的包名及其相对于模型的目录。命令会展开 xacro、检查网格路径和质量，并打印根 USD 路径。示例的根文件是 `out/tilt_tray/tilt_tray.usda`，移动时须保留同级的 `Payload/` 目录。
+
 ## Gazebo 传感器
 
 使用 `--sensors` 时，每个传感器都挂在指定的 URDF link 坐标系上。world 加载对应的传感器系统后，数据会发布到 `<模型名称>/<传感器名称>`。若激光雷达水平扫描有 `N` 个采样点，角度跨度与整圈之差小于一步（`2π/N`），最后一点的角度为 `min_angle + 2π - 2π/N`。部分扫描保留配置的两个端点。
