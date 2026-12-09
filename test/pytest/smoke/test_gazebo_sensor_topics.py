@@ -62,6 +62,8 @@ def _sample_model(product, entry, count, tmp_path):
     if render:
         command.append("--headless-rendering")
     topic = f"/{model}/{entry['name']}"
+    if entry["type"] == "3d_lidar":
+        topic += "/points"
     log = tmp_path / "server.log"
     with log.open("w") as output, subprocess.Popen(
         [*command, world], env=env, stdout=output, stderr=subprocess.STDOUT,
@@ -153,6 +155,12 @@ def test_planar_lidar_publishes_configured_scan(sample_sensor):
     assert float(_field(scan, "angle_step")) == pytest.approx(step)
     assert float(_field(scan, "range_min")) == pytest.approx(lidar["range_min_m"])
     assert float(_field(scan, "range_max")) == pytest.approx(lidar["range_max_m"])
+
+
+def test_3d_lidar_publishes_configured_point_cloud(sample_sensor):
+    lidar, cloud = sample_sensor("3d_lidar")
+    assert int(_field(cloud, "height")) == lidar["channels"]
+    assert int(_field(cloud, "width")) == lidar["samples"]
 
 
 @pytest.mark.parametrize("kind", ["camera", "depth_camera"])

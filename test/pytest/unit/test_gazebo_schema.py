@@ -22,12 +22,14 @@ ALLOWED_ADDITIONS = {
     f"{SURFACE}/friction/ode/mu", f"{SURFACE}/friction/ode/mu2",
     SENSOR, f"{SENSOR}/@name", f"{SENSOR}/@type",
     f"{SENSOR}/always_on", f"{SENSOR}/update_rate", f"{SENSOR}/topic",
-    f"{SENSOR}/camera", f"{SENSOR}/camera/clip",
+    f"{SENSOR}/camera", f"{SENSOR}/camera/horizontal_fov", f"{SENSOR}/camera/clip",
     f"{SENSOR}/camera/clip/near", f"{SENSOR}/camera/clip/far",
     f"{SENSOR}/camera/image", f"{SENSOR}/camera/image/width", f"{SENSOR}/camera/image/height",
     f"{SENSOR}/lidar", f"{SENSOR}/lidar/scan", f"{SENSOR}/lidar/scan/horizontal",
     f"{SENSOR}/lidar/scan/horizontal/samples", f"{SENSOR}/lidar/scan/horizontal/resolution",
     f"{SENSOR}/lidar/scan/horizontal/min_angle", f"{SENSOR}/lidar/scan/horizontal/max_angle",
+    f"{SENSOR}/lidar/scan/vertical", f"{SENSOR}/lidar/scan/vertical/samples",
+    f"{SENSOR}/lidar/scan/vertical/min_angle", f"{SENSOR}/lidar/scan/vertical/max_angle",
     f"{SENSOR}/lidar/range", f"{SENSOR}/lidar/range/min", f"{SENSOR}/lidar/range/max",
 }
 

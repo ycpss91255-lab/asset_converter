@@ -97,6 +97,47 @@ python -m asset_converter model test/pytest/fixtures/tilt_tray/tilt_tray.urdf.xa
 
 自分のロボットではモデルと TOML のパスを差し替え、`test_meshes=..` をメッシュ URI のパッケージ名とモデルからの相対ディレクトリに置き換えます。コマンドは xacro を展開し、メッシュの参照先と質量を検査して、ルート USD のパスを表示します。この例では `out/tilt_tray/tilt_tray.usda` を開きます。移動するときは同じ階層の `Payload/` ディレクトリも一緒に移動してください。
 
+## シーンの構成（`scene.toml`）
+
+`--target` で `isaac`、`gazebo`、`mujoco` のいずれかを指定します。コマンドはシーンとモデルファイルを検証します。MuJoCo は `OUT/scene.xml` を出力し、変換時に失われる情報を `OUT/conversion_report.json` に記録します。
+
+```bash
+just docker run -- python -m asset_converter scene scene.toml --target isaac -o OUT --package sim_asset=/assets
+```
+
+モデルの相対パスは `sim_asset` のマウントルート（例では `/assets`）を基準とし、省略時は作業ディレクトリが基準になります。`package://NAME/path` は対応する `--package NAME=PATH` で解決します。パッケージのルートに相対パスを指定した場合は TOML ファイルのディレクトリが基準です。
+
+```toml
+schema = 1
+
+[robot]
+model = "robots/arm.urdf"
+
+[[objects]]
+name = "crate"
+model = "props/crate.urdf"
+pose = { xyz = [1, 0, 0.5], rpy = [0, 0, 1.57] }
+
+[physics]
+gravity = [0, 0, -9.81]
+step_s = 0.002
+
+[environment]
+ground = true
+
+[[light]]
+name = "lamp"
+type = "spot"
+pose = { xyz = [0, 0, 3], rpy = [0, 0, 0] }
+color_rgb = [1, 0.9, 0.8]
+cast_shadows = true
+outer_angle_rad = 1.0
+```
+
+バージョン 1 では整数の `schema = 1` と、モデルファイルを指定した `[robot]` が一つ必要です。`[[objects]]` を追加する場合は各要素に名前とモデルを指定します。ロボット、物体、光源の姿勢は位置 `xyz`（m）と固定軸 XYZ の回転 `rpy`（rad）で表し、どちらも既定値はゼロベクトルです。重力の単位は m/s²、正の時間刻みの単位は秒です。例の物理パラメーターは既定値で、地面の既定値は `false` です。
+
+各 `[[light]]` には名前、種類（`directional`、`point`、`spot`）、0〜1 の RGB 3 成分、真偽値 `cast_shadows` を指定します。光源の方向はローカル座標の −Z 軸です。`outer_angle_rad` は光円錐の全開き角を正のラジアン値で指定する項目で、スポットライトでのみ使用でき、その場合は必須です。未知のキーや不正な値があると、該当フィールドのパスを含むエラーを返します。
+
 ## Gazebo センサー
 
 `--sensors` を指定すると、各センサーは対応する URDF リンクの座標系に配置されます。ワールドが対応するセンサーシステムを読み込むと、データは `<モデル名>/<センサー名>` に配信されます。水平 LiDAR スキャンのサンプル数が `N` で、走査角と全周との差が 1 ステップ（`2π/N`）未満の場合、最後のサンプルの角度は `min_angle + 2π - 2π/N` です。部分スキャンでは設定した両端の角度を使います。
