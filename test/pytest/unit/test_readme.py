@@ -1,6 +1,7 @@
 """Check user-facing Isaac documentation in each supported language."""
 
 import re
+import shlex
 import tomllib
 from pathlib import Path
 
@@ -70,3 +71,25 @@ def test_readme_documents_scene_schema(filename):
                   "ground", "physics", "gravity", "step_s", "light", "type", "color_rgb",
                   "cast_shadows", "spot", "outer_angle_rad"):
         assert re.search(rf"\b{field}\b", readme, flags=re.ASCII), f"{filename} omits {field}"
+
+
+@pytest.mark.parametrize("filename", _READMES)
+def test_readme_documents_user_robot_workflow(filename):
+    suite = Path(__file__).resolve().parents[1]
+    readme = (suite / filename).read_text(encoding="utf-8")
+    sections = re.split(r"^##[ \t]+", readme, flags=re.MULTILINE)
+    workflows = [section for section in sections if "solidworks" in section.lower()]
+    assert workflows, f"{filename} needs a SolidWorks-to-USD workflow for the user's own robot"
+
+    # Each translation must show the same CLI arguments exercised by the e2e test.
+    fixture = (suite / "fixtures/tilt_tray/README.md").read_text(encoding="utf-8")
+    example = fixture.split("```bash\n", 1)[1].split("\n```", 1)[0]
+    expected = shlex.split(example.replace("\\\n", " "))
+    for section in workflows:
+        export = re.search(r"export|匯出|導出|导出|エクスポート|書き出|出力", section, re.I)
+        prepare = "urdf" in section.lower() and "package://" in section
+        commands = re.findall(r"^```bash\n(.*?)\n```", section, re.MULTILINE | re.DOTALL)
+        arguments = [shlex.split(cmd.replace("\\\n", " ")) for cmd in commands]
+        if export and prepare and expected in arguments:
+            return
+    pytest.fail(f"{filename} must cover URDF export, package:// meshes and the tested USD command")

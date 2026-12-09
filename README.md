@@ -80,6 +80,23 @@ name = "white"
 bindings = [{ link = "deck", material = "enamel" }]
 ```
 
+## Convert your own robot from SolidWorks to USD
+
+1. Export the SolidWorks assembly as a URDF package. Keep a DAE mesh with a diffuse material for each colored visual. Export a separate collision mesh for any part whose opening must stay clear.
+2. In the URDF or xacro, use metres for geometry, kilograms for mass and kg·m² for inertia. Check each joint's axis and limits. Point mesh filenames at the package, for example `package://my_robot/meshes/tray.dae`.
+3. In `actuation.toml`, give the driven joint's URDF name, `mode = "position"`, `kp_Nm_rad` and `kd_Nms_rad`. In `contact.toml`, set `approximation = "convex_decomposition"` on the named concave mesh collision.
+
+Run this tilt-tray example from the checkout root inside the converter container.
+
+```bash
+python -m asset_converter model test/pytest/fixtures/tilt_tray/tilt_tray.urdf.xacro \
+    --target isaac --package test_meshes=.. \
+    --actuation test/pytest/fixtures/tilt_tray/actuation.toml \
+    --contact test/pytest/fixtures/tilt_tray/contact.toml -o out/tilt_tray
+```
+
+For your own robot, substitute the model and TOML paths and replace `test_meshes=..` with the package name from your mesh URIs and its directory relative to the model. The command expands xacro, checks mesh references and masses, and prints the root USD path. For the example, open `out/tilt_tray/tilt_tray.usda` and keep the adjacent `Payload/` directory with it.
+
 ## Scene layout (`scene.toml`)
 
 Choose `isaac`, `gazebo` or `mujoco` with `--target`. The command validates the scene and its model files. Object and light names must be unique across the scene.
