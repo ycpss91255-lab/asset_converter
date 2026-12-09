@@ -4,6 +4,7 @@ import textwrap
 import pytest
 from pxr import Usd, UsdPhysics
 
+from asset_converter.frontends.urdf import load_model
 from asset_converter.world_link import (
     apply_world_link_rule,
     WorldLinkError,
@@ -45,6 +46,18 @@ def test_world_link_with_content_rejected(tmp_path, child):
     p = _urdf(tmp_path, f'<link name="world">{child}</link>' + MOBILE)
     with pytest.raises(WorldLinkError):
         urdf_has_world_link(p)
+
+
+@pytest.mark.parametrize(("tag", "contents"), [
+    ("inertial", '<mass value="1"/><inertia ixx="1" iyy="1" izz="1" ixy="0" ixz="0" iyz="0"/>'),
+    ("visual", '<geometry><box size="1 1 1"/></geometry>'),
+    ("collision", '<geometry><box size="1 1 1"/></geometry>'),
+])
+def test_robot_world_link_with_content_rejected(tmp_path, tag, contents):
+    source = _urdf(tmp_path, f'<link name="world"><{tag}>{contents}</{tag}></link>')
+    robot = load_model(source)
+    with pytest.raises(WorldLinkError, match=rf"'world' link must be empty, found: {tag}"):
+        urdf_has_world_link(robot)
 
 
 def test_name_match_is_exact(tmp_path):
