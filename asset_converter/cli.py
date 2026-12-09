@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import sys
 from functools import partial
+from pathlib import Path
 from typing import Sequence
 
 from asset_converter.convert import ConvertError, convert_model
@@ -35,11 +36,20 @@ def _package(value: str) -> tuple[str, str]:
     return name, path
 
 
-def _scene_stub(target, scene, output):
+def _scene_stub(target, scene, output, packages):
     raise ConvertError(f"scene target {target} not implemented yet (#228/#229/#230)")
 
 
-_SCENE_EMITTERS = {target: partial(_scene_stub, target) for target in _TARGETS}
+def _mujoco_scene(scene, output, packages):
+    from asset_converter.backends.mujoco_scene import convert_scene
+    return convert_scene(scene, output, packages)
+
+
+_SCENE_EMITTERS = {
+    "isaac": partial(_scene_stub, "isaac"),
+    "gazebo": partial(_scene_stub, "gazebo"),
+    "mujoco": _mujoco_scene,
+}
 
 
 def _target_and_output(parser):
@@ -97,8 +107,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         if args.command == "scene":
-            scene = load_scene(args.scene, packages=dict(args.package))
-            product = _SCENE_EMITTERS[args.target](scene, args.output)
+            base = Path(args.scene).absolute().parent
+            packages = {name: base / root for name, root in args.package}
+            scene = load_scene(args.scene, packages=packages)
+            product = _SCENE_EMITTERS[args.target](scene, args.output, packages)
         else:
             product = _model(args)
     except (ValueError, OSError) as e:
