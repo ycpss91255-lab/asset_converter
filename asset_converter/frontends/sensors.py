@@ -28,8 +28,6 @@ from __future__ import annotations
 import math
 import re
 import tomllib
-from contextlib import contextmanager
-from contextvars import ContextVar
 from pathlib import Path
 from typing import Collection
 
@@ -42,7 +40,6 @@ _EPS = 1e-9
 _MOUNT_KEYS = {"name", "link", "model"}
 _SPEC_KEYS = {"type", "update_rate_hz", "extras"}
 _TOP_KEYS = {"schema_version", "sensor"}
-_CLI_SENSOR_ROOT = ContextVar[Path | None]("sensor_root", default=None)
 
 _CAM_INT = ("width_px", "height_px")
 _CAM_REAL = ("horizontal_fov_rad", "clip_near_m", "clip_far_m")
@@ -62,16 +59,6 @@ _FIELDS = {
 
 class SensorsError(ValueError):
     """Invalid sensors.toml or sensors that do not fit the model."""
-
-
-@contextmanager
-def sensor_catalog(root: Path | None):
-    """Select the catalog for one CLI conversion, including calls to load_sensors."""
-    token = _CLI_SENSOR_ROOT.set(root)
-    try:
-        yield
-    finally:
-        _CLI_SENSOR_ROOT.reset(token)
 
 
 def format_errors(label: object, errors: list[str]) -> str:
@@ -173,7 +160,7 @@ def _model_spec(entry, sensor_root, where, errors):
         errors.append(f"{where}.model: must be a non-empty relative model path")
         return None
     if sensor_root is None:
-        errors.append(f"{where}.model: resolving {model!r} requires --sensor-root")
+        errors.append(f"{where}.model: 找不到感測器模型 {model!r}，請指定 --sensor-root")
         return None
     try:
         root = Path(sensor_root).resolve()
@@ -257,11 +244,9 @@ def load_sensors(
     """Parse and validate sensors.toml -> sensors in file order.
 
     When provided, ``links`` must contain each mount's URDF link.
-    Schema 1.1 resolves model paths under ``sensor_root`` or the CLI catalog.
+    Schema 1.1 resolves model paths under the supplied ``sensor_root``.
     Raises SensorsError listing every problem.
     """
-    if sensor_root is None:
-        sensor_root = _CLI_SENSOR_ROOT.get()
     data = _read_toml(path)
     errors: list[str] = []
     minor = _schema_minor(data, errors)

@@ -21,6 +21,7 @@ def convert_model(
     actuation: str | Path | None = None,
     sensors: str | Path | None = None,
     *,
+    sensor_root: str | Path | None = None,
     xacro_args: Mapping[str, str] | None = None,
     variants: str | Path | None = None,
     strict: bool = False,
@@ -34,7 +35,7 @@ def convert_model(
         backend = get_backend(target)
         backend.prepare_output(urdf, out)
         model = load_model(target, urdf, roots, contact, actuation, sensors,
-                           skip_unit_check=skip_unit_check)
+                           sensor_root=sensor_root, skip_unit_check=skip_unit_check)
         out.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
             stage = Path(tmp) / "model"

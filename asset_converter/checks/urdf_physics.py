@@ -57,7 +57,7 @@ def _combined(parts):
     return mass, np.linalg.eigvalsh(tensor).tolist()
 
 
-def urdf_physics(robot, target, sensors):
+def urdf_physics(robot, target, sensors, *, sensor_root=None):
     links = {link.attrib["name"]: link for link in robot.findall("link")}
     joints = robot.findall("joint")
     children = {j.find("child").attrib["link"] for j in joints}
@@ -67,7 +67,7 @@ def urdf_physics(robot, target, sensors):
         del links[root]
 
     if target == "gazebo" and sensors is not None:
-        preserve_sensor_mounts(robot, load_sensors(sensors))
+        preserve_sensor_mounts(robot, load_sensors(sensors, sensor_root=sensor_root))
     hints = {(ext.get("reference"), hint.tag) for ext in robot.findall("gazebo")
              for hint in ext if (hint.text or "").strip().lower() in {"true", "1"}}
 

@@ -1,12 +1,15 @@
 """Schema 1.1 sensor mounts use the model catalog selected by the caller."""
 
 import xml.etree.ElementTree as ET
+from contextvars import ContextVar
 from pathlib import Path
 
 import pytest
 from pxr import Usd
 
 from asset_converter.cli import main
+from asset_converter.convert import convert_model
+from asset_converter.frontends import sensors as sensors_module
 from asset_converter.frontends.sensors import SensorsError, load_sensors
 
 
@@ -64,6 +67,31 @@ def _manifest(tmp_path, *mounts):
     path = tmp_path / "sensors.toml"
     path.write_text('schema_version = "1.1"\n' + "".join(mounts))
     return path
+
+
+def test_convert_model_does_not_reuse_sensor_root(tmp_path):
+    urdf = _RIG / "rig.urdf.xacro"
+    sensors = _RIG / "sensors-1.1.toml"
+    xacro_args = {"name": "front_cam"}
+    product = convert_model("gazebo", urdf, tmp_path / "first", sensors=sensors,
+                            xacro_args=xacro_args, sensor_root=_ROOT)
+    assert product.is_file()
+
+    with pytest.raises(SensorsError, match="找不到感測器模型"):
+        convert_model("gazebo", urdf, tmp_path / "second", sensors=sensors,
+                      xacro_args=xacro_args)
+
+
+def test_validate_resolves_sensor_model_for_gazebo(tmp_path, capsys):
+    sensors = _manifest(tmp_path, _mount(link="camera_link"))
+    rc = main(["validate", str(_RIG / "rig.urdf.xacro"), "--target", "gazebo",
+               "--sensors", str(sensors), "--sensor-root", str(_ROOT)])
+    assert rc == 0, capsys.readouterr().err
+
+
+def test_sensors_module_has_no_implicit_catalog():
+    assert not hasattr(sensors_module, "sensor_catalog")
+    assert not any(isinstance(value, ContextVar) for value in vars(sensors_module).values())
 
 
 def test_reused_model_preserves_mounts_spec_and_extras(tmp_path):
