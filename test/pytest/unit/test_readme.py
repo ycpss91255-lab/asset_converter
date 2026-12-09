@@ -59,3 +59,14 @@ def test_readme_documents_color_variants(filename):
     assert wood["bindings"]
     for binding in wood["bindings"]:
         assert binding["link"] and binding["material"]
+
+
+@pytest.mark.parametrize("filename", _READMES)
+def test_readme_documents_scene_schema(filename):
+    readme = (Path(__file__).resolve().parents[1] / filename).read_text(encoding="utf-8")
+    assert "scene.toml" in readme
+    assert re.search(r"\bschema\s*=\s*1\b", readme)
+    for field in ("robot", "objects", "model", "name", "pose", "xyz", "rpy", "environment",
+                  "ground", "physics", "gravity", "step_s", "light", "type", "color_rgb",
+                  "cast_shadows", "spot", "outer_angle_rad"):
+        assert re.search(rf"\b{field}\b", readme, flags=re.ASCII), f"{filename} omits {field}"
