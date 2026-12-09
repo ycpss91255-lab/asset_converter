@@ -15,6 +15,7 @@ from asset_converter.backends import BACKENDS, get_backend
 from asset_converter.convert import convert_model
 from asset_converter.errors import ConvertError
 from asset_converter.frontends.scene_toml import load_scene
+from asset_converter.frontends.sensors import sensor_catalog
 
 EXIT_OK = 0
 EXIT_FAILED = 1
@@ -56,6 +57,8 @@ def _build_parser() -> argparse.ArgumentParser:
                    help="override a xacro argument, repeatable")
     m.add_argument("--actuation", help="config/actuation.toml")
     m.add_argument("--sensors", help="config/sensors.toml")
+    m.add_argument("--sensor-root", type=Path, metavar="DIR",
+                   help="resolve schema 1.1 sensor models under DIR")
     m.add_argument("--contact", help="config/contact.toml")
     m.add_argument("--variants", help="config/variants.toml (Isaac color variants)")
     m.add_argument("--strict", action="store_true",
@@ -77,12 +80,13 @@ def _model(args):
         if not sep or not name:
             raise ConvertError(f"--xacro-arg expects NAME:=VALUE, got {arg!r}")
         xacro_args[name] = value
-    return convert_model(
-        args.target, args.urdf, args.output, packages=dict(args.package),
-        contact=args.contact, actuation=args.actuation, sensors=args.sensors,
-        variants=args.variants, strict=args.strict, xacro_args=xacro_args,
-        skip_unit_check=args.skip_unit_check,
-    )
+    with sensor_catalog(args.sensor_root):
+        return convert_model(
+            args.target, args.urdf, args.output, packages=dict(args.package),
+            contact=args.contact, actuation=args.actuation, sensors=args.sensors,
+            variants=args.variants, strict=args.strict, xacro_args=xacro_args,
+            skip_unit_check=args.skip_unit_check,
+        )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
