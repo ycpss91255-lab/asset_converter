@@ -12,6 +12,17 @@ _READMES = ["README.md", "README.ja.md", "README.zh-CN.md", "README.zh-TW.md"]
 
 
 @pytest.mark.parametrize("filename", _READMES)
+def test_readme_documents_validate_for_sim_asset_ci(filename):
+    readme = (Path(__file__).resolve().parents[1] / filename).read_text(encoding="utf-8")
+    sections = re.split(r"^##[ \t]+", readme, flags=re.MULTILINE)
+    assert any(
+        "sim_asset" in section and re.search(r"\bCI\b", section, re.I | re.ASCII)
+        and re.search(r"python(?:3)?\s+-m\s+asset_converter\s+validate\s+\S+", section)
+        for section in sections
+    ), f"{filename} needs a validate invocation for sim_asset CI"
+
+
+@pytest.mark.parametrize("filename", _READMES)
 def test_isaac_ground_contact_limitation(filename):
     readme = (Path(__file__).resolve().parents[1] / filename).read_text(encoding="utf-8")
     heading = re.search(r"^(#{1,6})[ \t]+.*Isaac.*$", readme, re.MULTILINE | re.IGNORECASE)
