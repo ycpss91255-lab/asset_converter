@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
+from copy import deepcopy
 from pathlib import Path
 
 from asset_converter.collision_report import report_collision_losses
@@ -13,7 +14,7 @@ from asset_converter.errors import ConvertError
 from asset_converter.backends.gazebo.drive import write_drives
 from asset_converter.backends.gazebo.mesh import bundle_meshes
 from asset_converter.backends.gazebo.sensors import preserve_sensor_mounts, write_sensors
-from asset_converter.ir.model import Sensor
+from asset_converter.ir.model import Robot, Sensor
 from asset_converter.loss_report import LossReport
 from asset_converter.world_link import WORLD_LINK_NAME, WorldLinkError, urdf_has_world_link
 
@@ -41,30 +42,17 @@ def _gz_sdf(option: str, path: Path) -> bytes:
     return result.stdout
 
 
-def _check_link_inertials(robot: ET.Element) -> None:
+def _check_link_inertials(robot: Robot, empty_links: set[str]) -> None:
     try:
         urdf_has_world_link(robot)
     except WorldLinkError as exc:
         raise ConvertError(str(exc)) from exc
-    link_names = {link.get("name") for link in robot.findall("link")}
-    parent_by_child = {}
+    parent_by_child = {joint.child: joint.parent for joint in robot.joints}
     children_by_parent = {}
-    for joint in robot.findall("joint"):
-        parent = joint.find("parent")
-        child = joint.find("child")
-        if parent is None or child is None:
-            continue  # gz reports malformed joints.
-        for endpoint in (parent, child):
-            reference = endpoint.get("link")
-            if reference is not None and reference not in link_names:
-                raise ConvertError(
-                    f"URDF joint {joint.get('name')!r} has unknown {endpoint.tag} link {reference!r}"
-                )
-        name = parent.get("link")
-        parent_by_child[child.get("link")] = name
-        children_by_parent.setdefault(name, []).append((joint.get("type"), child.get("link")))
+    for joint in robot.joints:
+        children_by_parent.setdefault(joint.parent, []).append((joint.type, joint.child))
 
-    inertial_links = {link.get("name") for link in robot.findall("link[inertial]")}
+    inertial_links = {link.name for link in robot.links if link.inertial is not None}
     fixed_children = {
         name: {child for _, child in joints}
         for name, joints in children_by_parent.items()
@@ -76,12 +64,12 @@ def _check_link_inertials(robot: ET.Element) -> None:
     if fixed_children.get(WORLD_LINK_NAME, set()) & base_frames:
         base_frames.add(WORLD_LINK_NAME)
 
-    for link in robot.findall("link"):
-        if link.find("inertial") is not None:
+    for link in robot.links:
+        if link.inertial is not None:
             continue
-        name = link.get("name")
+        name = link.name
         if (
-            len(link) == 0
+            name in empty_links
             and parent_by_child.get(name) in (None, WORLD_LINK_NAME)
             and name in base_frames
         ):
@@ -139,17 +127,18 @@ def _child(parent: ET.Element, tag: str) -> ET.Element:
 
 
 def _parse_urdf(
-    urdf: Path, stage: Path, overrides: dict[str, float], sensors: tuple[Sensor, ...]
+    inputs, stage: Path, overrides: dict[str, float], sensors: tuple[Sensor, ...]
 ) -> ET.Element:
     with tempfile.TemporaryDirectory(dir=stage) as tmp:
-        source = Path(tmp) / urdf.name
-        shutil.copyfile(urdf, source)
-        tree = ET.parse(source)
-        robot = tree.getroot()
-        _check_link_inertials(robot)
+        source = Path(tmp) / inputs.urdf.name
+        robot = deepcopy(inputs.source_xml)
+        empty_links = {link.get("name") for link in robot.findall("link") if len(link) == 0}
+        _check_link_inertials(inputs.robot, empty_links)
         if sensors:
             preserve_sensor_mounts(robot, sensors)
-            tree.write(source, encoding="utf-8", xml_declaration=True)
+            ET.ElementTree(robot).write(source, encoding="utf-8", xml_declaration=True)
+        else:
+            shutil.copyfile(inputs.urdf, source)
         root = _read_sdf(source)
         moved = _reduced_friction(robot, root, source, overrides)
 
@@ -167,14 +156,14 @@ def _parse_urdf(
 
 def write_model(inputs, stage, report: LossReport) -> Path:
     urdf, packages, contact = inputs.urdf, inputs.packages, inputs.contact
-    sensors = inputs.sensors or ()
-    root = _parse_urdf(urdf, stage, contact.friction, sensors)
+    sensors = inputs.robot.sensors
+    root = _parse_urdf(inputs, stage, contact.friction, sensors)
     model = root.find("model")
     name = model.get("name", "")
     if not name or Path(name).name != name or name == "..":
         raise ConvertError(f"invalid Gazebo model directory name: {name!r}")
     write_sensors(model, sensors, report)
-    write_drives(model, inputs.drives or {}, report)
+    write_drives(model, inputs.robot.drives, report)
     directory = stage / name
     directory.mkdir()
     bundle_meshes(root, urdf.parent, packages or {}, directory / "meshes")

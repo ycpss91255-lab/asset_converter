@@ -48,10 +48,10 @@ def _format(path: object, errors: list[str]) -> str:
     return f"{path}: {len(errors)} error(s):\n  " + "\n  ".join(errors)
 
 
-def _urdf_joints(urdf: Path) -> dict[str, tuple[str, bool]]:
+def _urdf_joints(urdf: str | Path | ET.Element) -> dict[str, tuple[str, bool]]:
     """{joint name: (type, has mimic)} from the URDF."""
     try:
-        root = ET.parse(str(urdf)).getroot()
+        root = urdf if isinstance(urdf, ET.Element) else ET.parse(urdf).getroot()
     except (OSError, ET.ParseError) as e:
         raise ActuationError(f"cannot read URDF {urdf}: {e}") from e
     return {
@@ -61,7 +61,7 @@ def _urdf_joints(urdf: Path) -> dict[str, tuple[str, bool]]:
 
 
 def load_actuation(
-    path: str | Path, urdf: str | Path | None = None
+    path: str | Path, urdf: str | Path | ET.Element | None = None
 ) -> dict[str, Drive]:
     """Parse and validate actuation.toml -> {URDF joint name: Drive}.
 
@@ -94,7 +94,7 @@ def load_actuation(
     if not entries:
         errors.append("joint: no [[joint]] entries (omit the file instead)")
 
-    joints = _urdf_joints(Path(urdf)) if urdf is not None else None
+    joints = _urdf_joints(urdf) if urdf is not None else None
     positions: dict[str, int] = {}
     for i, entry in enumerate(entries):
         where = f"joint[{i}]"
