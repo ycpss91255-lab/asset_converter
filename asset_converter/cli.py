@@ -61,6 +61,8 @@ def _build_parser() -> argparse.ArgumentParser:
     m.add_argument("--variants", help="config/variants.toml (Isaac color variants)")
     m.add_argument("--strict", action="store_true",
                    help="fail before publishing output if any conversion loss is reported")
+    m.add_argument("--skip-unit-check", action="store_true",
+                   help="skip mesh size and link mass plausibility checks and report the override")
     s = sub.add_parser("scene", help="load a scene TOML for the selected simulator")
     s.add_argument("scene", help="scene TOML file")
     _target_and_output(s)
@@ -81,6 +83,7 @@ def _model(args):
         args.target, args.urdf, args.output, packages=dict(args.package),
         contact=args.contact, actuation=args.actuation, sensors=args.sensors,
         variants=args.variants, strict=args.strict, xacro_args=xacro_args,
+        skip_unit_check=args.skip_unit_check,
     )
 
 

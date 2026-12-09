@@ -8,12 +8,20 @@ from pathlib import Path
 import pytest
 
 
+_SUITE = Path(__file__).resolve().parents[1]
 _READMES = ["README.md", "README.ja.md", "README.zh-CN.md", "README.zh-TW.md"]
+
+
+def _read_readme(filename):
+    path = _SUITE / filename
+    if not path.is_file():
+        path = _SUITE.parents[1] / filename
+    return path.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("filename", _READMES)
 def test_readme_documents_validate_for_sim_asset_ci(filename):
-    readme = (Path(__file__).resolve().parents[1] / filename).read_text(encoding="utf-8")
+    readme = _read_readme(filename)
     sections = re.split(r"^##[ \t]+", readme, flags=re.MULTILINE)
     assert any(
         "sim_asset" in section and re.search(r"\bCI\b", section, re.I | re.ASCII)
@@ -23,8 +31,20 @@ def test_readme_documents_validate_for_sim_asset_ci(filename):
 
 
 @pytest.mark.parametrize("filename", _READMES)
+def test_readme_documents_unit_check_limits_and_override(filename):
+    content = _read_readme(filename)
+    assert "--skip-unit-check" in content
+    for limit in (
+        r"(?<![\d.])50\s*(?:m(?!m)|公尺|米|メートル)",
+        r"(?<![\d.])(?:1\s*(?:mm|毫米|公釐|ミリメートル)|0\.001\s*(?:m|公尺|米|メートル))",
+        r"(?<![\d.])10[,_ ]?000\s*(?:kg|公斤|千克|キログラム)",
+    ):
+        assert re.search(limit, content, re.I), f"{filename} is missing unit-check limit {limit}"
+
+
+@pytest.mark.parametrize("filename", _READMES)
 def test_isaac_ground_contact_limitation(filename):
-    readme = (Path(__file__).resolve().parents[1] / filename).read_text(encoding="utf-8")
+    readme = _read_readme(filename)
     heading = re.search(r"^(#{1,6})[ \t]+.*Isaac.*$", readme, re.MULTILINE | re.IGNORECASE)
     assert heading, f"{filename} is missing the Isaac section for the ground-contact limitation"
 
@@ -43,7 +63,7 @@ def test_isaac_ground_contact_limitation(filename):
 
 @pytest.mark.parametrize("filename", _READMES)
 def test_readme_documents_physx_continuous_joint_wrapping(filename):
-    readme = (Path(__file__).resolve().parents[1] / filename).read_text(encoding="utf-8")
+    readme = _read_readme(filename)
     sections = re.split(r"(?=^#{1,6}[ \t]+)", readme, flags=re.MULTILINE)
     turn = r"(?:2\s*(?:π|pi)|360\s*°)"
     angle_range = re.compile(rf"(?:±|\+/-)\s*{turn}|[-−]\s*{turn}\s*[,，]\s*\+?\s*{turn}", re.I)
@@ -55,7 +75,7 @@ def test_readme_documents_physx_continuous_joint_wrapping(filename):
 
 @pytest.mark.parametrize("filename", _READMES)
 def test_readme_documents_color_variants(filename):
-    readme = (Path(__file__).resolve().parents[1] / filename).read_text(encoding="utf-8")
+    readme = _read_readme(filename)
     assert "--variants" in readme
     assert "--target isaac" in readme
     assert "sim_asset" in readme
@@ -75,7 +95,7 @@ def test_readme_documents_color_variants(filename):
 
 @pytest.mark.parametrize("filename", _READMES)
 def test_readme_documents_scene_schema(filename):
-    readme = (Path(__file__).resolve().parents[1] / filename).read_text(encoding="utf-8")
+    readme = _read_readme(filename)
     assert "scene.toml" in readme
     assert re.search(r"\bschema\s*=\s*1\b", readme)
     for field in ("robot", "objects", "model", "name", "pose", "xyz", "rpy", "environment",
@@ -86,14 +106,13 @@ def test_readme_documents_scene_schema(filename):
 
 @pytest.mark.parametrize("filename", _READMES)
 def test_readme_documents_user_robot_workflow(filename):
-    suite = Path(__file__).resolve().parents[1]
-    readme = (suite / filename).read_text(encoding="utf-8")
+    readme = _read_readme(filename)
     sections = re.split(r"^##[ \t]+", readme, flags=re.MULTILINE)
     workflows = [section for section in sections if "solidworks" in section.lower()]
     assert workflows, f"{filename} needs a SolidWorks-to-USD workflow for the user's own robot"
 
     # Each translation must show the same CLI arguments exercised by the e2e test.
-    fixture = (suite / "fixtures/tilt_tray/README.md").read_text(encoding="utf-8")
+    fixture = (_SUITE / "fixtures/tilt_tray/README.md").read_text(encoding="utf-8")
     example = fixture.split("```bash\n", 1)[1].split("\n```", 1)[0]
     expected = shlex.split(example.replace("\\\n", " "))
     for section in workflows:
