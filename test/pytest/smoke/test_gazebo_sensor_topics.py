@@ -145,18 +145,41 @@ def test_stationary_imu_publishes_gravity_at_configured_rate(sample_sensor):
     _assert_stationary_imu_window(messages, count, imu["update_rate_hz"])
 
 
-def test_stationary_imu_uses_first_ten_messages_when_eleven_arrive():
-    # The extra sample is late and has no gravity signal.
-    stamps_ns = [sample * 8_000_000 for sample in range(10)] + [88_000_000]
-    messages = "\n".join(
+def _imu_message(stamp_ns, gravity_z=9.81):
+    return (
         "header {\n  stamp {\n    sec: 1\n"
         f"    nsec: {stamp_ns}\n"
         "  }\n}\nlinear_acceleration {\n"
-        f"  z: {9.81 if index < 10 else 0}\n"
+        f"  z: {gravity_z}\n"
         "}\n"
-        for index, stamp_ns in enumerate(stamps_ns)
     )
+
+
+def test_stationary_imu_uses_first_ten_messages_when_eleven_arrive():
+    messages = "".join(_imu_message(i * 8_000_000) for i in range(10))
+    # The extra sample is late and has no gravity signal.
+    messages += _imu_message(88_000_000, gravity_z=0)
     _assert_stationary_imu_window(messages, count=10, update_rate_hz=125)
+
+
+def test_stationary_imu_rejects_fewer_than_ten_messages():
+    # Drop an interior sample to keep 64 ms between the second and final timestamps.
+    messages = "".join(_imu_message(i * 8_000_000) for i in range(10) if i != 5)
+    with pytest.raises(AssertionError):
+        _assert_stationary_imu_window(messages, count=10, update_rate_hz=125)
+
+
+def test_stationary_imu_rejects_bad_gravity_in_first_ten_messages():
+    messages = "".join(_imu_message(i * 8_000_000) for i in range(9))
+    messages += _imu_message(72_000_000, gravity_z=0)
+    with pytest.raises(AssertionError):
+        _assert_stationary_imu_window(messages, count=10, update_rate_hz=125)
+
+
+def test_stationary_imu_rejects_wrong_update_rate():
+    messages = "".join(_imu_message(i * 10_000_000) for i in range(10))
+    with pytest.raises(AssertionError):
+        _assert_stationary_imu_window(messages, count=10, update_rate_hz=125)
 
 
 def test_planar_lidar_publishes_configured_scan(sample_sensor):
