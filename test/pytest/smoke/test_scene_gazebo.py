@@ -78,11 +78,12 @@ def test_gazebo_scene_output_matches_golden(layout, capsys, assert_golden_tree):
     assert_golden_tree("scene-gazebo", product.parent, mount=layout.parent / "assets")
 
 
-def test_scene_writes_model_includes_physics_and_world_systems(layout, capsys):
+def test_scene_writes_model_includes_physics_and_world_systems(layout, capsys, output_bytes):
     product = _emit(layout, capsys)
-    first = product.read_bytes()
-    assert _emit(layout, capsys).read_bytes() == first
-    world = ET.fromstring(first).find("world")
+    first = product.parent.rename(layout.parent / "first")
+    product = _emit(layout, capsys)
+    assert output_bytes(product.parent) == output_bytes(first)
+    world = ET.parse(product).find("world")
     assert _numbers(world, "gravity") == pytest.approx((0.25, -0.5, -3.7))
     physics, = world.findall("physics")
     assert float(physics.findtext("max_step_size")) == pytest.approx(0.004)
