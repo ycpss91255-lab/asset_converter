@@ -103,6 +103,21 @@ name = "white"
 bindings = [{ link = "deck", material = "enamel" }]
 ```
 
+## 在 sim_asset CI 中驗證模型
+
+在轉換器容器內執行下列指令。輸入可以是 URDF 或 xacro，套件路徑與 TOML 檔案應與轉換時一致。有感測器設定時，加上 `--sensors config/sensors.toml`。
+
+```bash
+python -m asset_converter validate test/pytest/fixtures/tilt_tray/portable.urdf.xacro \
+    --target all --package test_meshes=.. \
+    --actuation test/pytest/fixtures/tilt_tray/actuation.toml \
+    --contact test/pytest/fixtures/tilt_tray/contact.toml > validation.json
+```
+
+預設目標為 `all`，也可指定 `isaac`、`gazebo` 或 `mujoco`。指令在暫存目錄轉換並讀回模型，比對連桿數、關節數、關節型別，以及各連桿的質量與主慣性矩（相對容許誤差 `1e-6`）。Gazebo 合併固定關節時，使用合併後的總質量與相對於共同質心的慣量進行比對。
+
+將 `validation.json` 保存為 CI 建置產物。標準錯誤輸出會列出各目標的結果。結束碼 `0` 表示全部通過，`1` 表示轉換、讀回或比對失敗，`2` 表示指令參數有誤。
+
 ## 從 SolidWorks 將自己的機器人轉成 USD
 
 1. 從 SolidWorks 將組合件匯出成 URDF 套件。有色外觀請保留含漫反射材質的 DAE 網格。開口必須保留的零件另行匯出碰撞網格。

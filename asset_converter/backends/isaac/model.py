@@ -16,7 +16,6 @@ import json
 import subprocess
 import sys
 import tempfile
-import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Mapping
 
@@ -30,6 +29,8 @@ from asset_converter.contact import load_model_contact
 from asset_converter.contact_usd import apply_contact
 from asset_converter.errors import ConvertError
 from asset_converter.drive import apply_drives
+from asset_converter.frontends.urdf import load_model
+from asset_converter.ir.model import Robot
 from asset_converter.loss_report import LossReport
 from asset_converter.sensors.apply import apply_sensors
 from asset_converter.world_link import apply_world_link_rule
@@ -48,21 +49,12 @@ def _ros_packages(
     return result
 
 
-def _count_urdf_meshes(urdf_path: Path) -> dict[str, int]:
-    try:
-        root = ET.parse(str(urdf_path)).getroot()
-    except ET.ParseError as e:
-        raise ConvertError(f"cannot parse URDF {urdf_path}: {e}") from e
-    counts = {"visual": 0, "collision": 0}
-    for kind in counts:
-        for elem in root.iter(kind):
-            if elem.find("geometry/mesh") is not None:
-                counts[kind] += 1
-    return counts
-
-
-def _check_meshes(urdf_path: Path, usd_path: Path) -> None:
-    expected = _count_urdf_meshes(urdf_path)
+def _check_meshes(robot: Robot, urdf_path: Path, usd_path: Path) -> None:
+    expected = {
+        kind: sum(1 for link in robot.links for shape in getattr(link, kind + "s")
+                  if shape.geometry is not None and shape.geometry.kind == "mesh")
+        for kind in ("visual", "collision")
+    }
     stage = Usd.Stage.Open(str(usd_path))
     found = {"visual": 0, "collision": 0}
     for prim in stage.Traverse():
@@ -122,12 +114,15 @@ def _register_depth_losses(report: LossReport, sensors) -> None:
 
 def write_model(model, stage, report):
     return convert_into(model.urdf, stage, model.packages, model.contact,
-                        model.drives, model.sensors, report)
+                        model.drives, model.sensors, report, robot=model.robot)
 
 
-def convert_into(urdf, stage, packages, contact, drives, sensor_list, report: LossReport) -> Path:
+def convert_into(urdf, stage, packages, contact, drives, sensor_list, report: LossReport,
+                 *, robot: Robot | None = None) -> Path:
     """Convert and post-process inside ``stage``; returns the usda path
     relative to it."""
+    if robot is None:
+        robot = load_model(urdf)
     ros_packages = _ros_packages(packages, urdf.parent)
     if Usd.SchemaRegistry().FindAppliedAPIPrimDefinition("NewtonSceneAPI") is None:
         usd_path = _convert_with_new_registry(urdf, stage, ros_packages)
@@ -135,8 +130,8 @@ def convert_into(urdf, stage, packages, contact, drives, sensor_list, report: Lo
         usd_path = _convert_asset(urdf, stage, ros_packages)
     if not usd_path.is_absolute():
         usd_path = stage / usd_path
-    _check_meshes(urdf, usd_path)
-    apply_world_link_rule(urdf, usd_path)
+    _check_meshes(robot, urdf, usd_path)
+    apply_world_link_rule(robot, usd_path)
     apply_drives(usd_path, actuation=drives)
     contact = load_model_contact(contact, urdf)
     apply_mesh_approximations(usd_path, contact.collisions)

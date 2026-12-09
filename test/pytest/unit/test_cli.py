@@ -90,13 +90,13 @@ def test_isaac_reports_only_depth_range_losses(urdf, tmp_path, capsys, strict):
 @pytest.fixture
 def fake_loss_backend(monkeypatch):
     def install(status):
-        def write_model(urdf, stage, packages, contact, drives, sensor_list, report):
+        def write_model(model, stage, report):
             (stage / "r.usda").write_bytes(b"staged model\n")
             report.register(kind="joint", name="rj", field="velocity", value=1,
                             status=status, reason="test loss")
             return Path("r.usda")
 
-        monkeypatch.setattr("asset_converter.backends.isaac.model.convert_into", write_model)
+        monkeypatch.setattr("asset_converter.backends.isaac.model.write_model", write_model)
 
     return install
 
@@ -222,7 +222,7 @@ def test_isaac_preflight_reports_all_links_without_positive_mass(tmp_path, capsy
     def unexpected_conversion(*args, **kwargs):
         pytest.fail("Isaac conversion started before invalid link masses were reported")
 
-    monkeypatch.setattr("asset_converter.backends.isaac.model.convert_into", unexpected_conversion)
+    monkeypatch.setattr("asset_converter.backends.isaac.model.write_model", unexpected_conversion)
     out = tmp_path / "out"
     rc = main(["model", str(urdf), "--target", "isaac", "-o", str(out)])
     err = capsys.readouterr().err

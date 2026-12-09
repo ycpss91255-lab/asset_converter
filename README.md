@@ -103,6 +103,21 @@ name = "white"
 bindings = [{ link = "deck", material = "enamel" }]
 ```
 
+## Validate models in sim_asset CI
+
+Run this command inside the converter image. Use a URDF or xacro and supply the same package roots and TOML files used for conversion. If the model has a sensor sidecar, add `--sensors config/sensors.toml`.
+
+```bash
+python -m asset_converter validate test/pytest/fixtures/tilt_tray/portable.urdf.xacro \
+    --target all --package test_meshes=.. \
+    --actuation test/pytest/fixtures/tilt_tray/actuation.toml \
+    --contact test/pytest/fixtures/tilt_tray/contact.toml > validation.json
+```
+
+The default target is `all`. Select `isaac`, `gazebo`, or `mujoco` to check one backend. Each backend converts into a temporary directory. The validator reads the published model and checks link and joint counts, joint types, and each link’s mass and principal moments of inertia (relative tolerance `1e-6`). When Gazebo merges fixed links, the comparison combines their mass and inertia about their shared center of mass.
+
+Archive `validation.json` as a CI artifact. Standard error carries a summary for each target. Exit code `0` means every check passed, `1` means a conversion, readback, or comparison failed, and `2` indicates invalid arguments.
+
 ## Convert your own robot from SolidWorks to USD
 
 1. Export the SolidWorks assembly as a URDF package. Keep a DAE mesh with a diffuse material for each colored visual. Export a separate collision mesh for any part whose opening must stay clear.

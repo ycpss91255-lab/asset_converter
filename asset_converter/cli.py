@@ -16,6 +16,7 @@ from asset_converter.convert import convert_model
 from asset_converter.errors import ConvertError
 from asset_converter.frontends.scene_toml import load_scene
 from asset_converter.frontends.sensors import sensor_catalog
+from asset_converter.validate import register_validate
 
 EXIT_OK = 0
 EXIT_FAILED = 1
@@ -70,6 +71,7 @@ def _build_parser() -> argparse.ArgumentParser:
     _target_and_output(s)
     s.add_argument("--package", action="append", type=_package, default=[],
                    metavar="NAME=PATH", help="package root for scene models, repeatable")
+    register_validate(sub, _package)
     return parser
 
 
@@ -97,6 +99,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return e.code if isinstance(e.code, int) else EXIT_USAGE
 
     try:
+        if hasattr(args, "handler"):
+            return args.handler(args)
         if args.command == "scene":
             base = Path(args.scene).absolute().parent
             packages = {name: base / root for name, root in args.package}

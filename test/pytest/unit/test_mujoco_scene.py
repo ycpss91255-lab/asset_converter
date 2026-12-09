@@ -72,11 +72,11 @@ def test_reference_quat_requires_gz_math(monkeypatch):
         _reference_quat((0.3, 0.2, 0.1))
 
 
-def test_scene_attaches_models_and_steps_at_initial_poses(layout, capsys):
+def test_scene_attaches_models_and_steps_at_initial_poses(layout, capsys, output_bytes):
     xml, _ = _emit(layout, capsys)
-    first_mjcf = xml.read_bytes()
+    first = xml.parent.rename(layout.parent / "first")
     xml, _ = _emit(layout, capsys)
-    assert xml.read_bytes() == first_mjcf
+    assert output_bytes(xml.parent) == output_bytes(first)
     # The published MJCF must still resolve both instances' mesh assets.
     (layout.parent / "sim_asset").rename(layout.parent / "unmounted")
     model = mujoco.MjSpec.from_file(str(xml)).compile()
