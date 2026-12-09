@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import Literal
 
 
+REPORT_FILENAME = "conversion_report.json"
+
 _Kind = Literal["joint", "sensor", "collision", "light"]
 
 

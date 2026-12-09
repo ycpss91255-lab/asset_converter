@@ -110,15 +110,38 @@ def test_skip_unit_check_converts_and_reports_override(tmp_path, capsys, target)
                "--package", f"parts={tmp_path}", "--skip-unit-check"])
     result = capsys.readouterr()
     assert rc == 0, result.err
+    assert "--skip-unit-check" in result.err
     product = Path(result.out.splitlines()[-1])
     assert product.is_relative_to(out) and product.is_file()
+    report = json.loads((out / "conversion_report.json").read_bytes())
+    assert report["target"] == target
+    assert report["skipped_checks"] == ["unit"]
+
+
+@pytest.mark.parametrize("target", _TARGETS)
+def test_reconversion_without_override_clears_skipped_check(tmp_path, capsys, target):
+    box = '<collision><geometry><box size="1 1 1"/></geometry></collision>'
+    urdf = _robot(tmp_path, _inertial(1) + box)
+    out = tmp_path / "out"
+    args = ["model", str(urdf), "--target", target, "-o", str(out)]
     report = out / "conversion_report.json"
-    if target == "mujoco" or report.exists():
-        notice = json.dumps(json.loads(report.read_text()))
-    else:
-        # pytest's temporary directory can itself contain "skip_unit_check".
-        notice = result.err.replace(str(tmp_path), "")
-    assert "skip" in notice.lower() and "unit" in notice.lower(), notice
+    assert main([*args, "--skip-unit-check"]) == 0, capsys.readouterr().err
+    assert json.loads(report.read_bytes())["skipped_checks"] == ["unit"]
+
+    assert main(args) == 0, capsys.readouterr().err
+    if report.exists():
+        assert "skipped_checks" not in json.loads(report.read_bytes())
+
+
+@pytest.mark.parametrize("target", _TARGETS)
+def test_skip_report_cannot_overwrite_input(tmp_path, capsys, target):
+    urdf = tmp_path / "conversion_report.json"
+    _robot(tmp_path, _inertial(1)).rename(urdf)
+    original = urdf.read_bytes()
+    assert main(["model", str(urdf), "--target", target, "-o", str(tmp_path),
+                 "--skip-unit-check"]) == 1
+    assert "output would overwrite input URDF" in capsys.readouterr().err
+    assert urdf.read_bytes() == original
 
 
 def test_skip_unit_check_preserves_missing_mesh_error(tmp_path, capsys):
