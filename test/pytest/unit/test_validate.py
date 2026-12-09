@@ -115,8 +115,8 @@ def test_validate_identifies_changed_sdf_check(gazebo_model, monkeypatch, capsys
 
     _edit_product(monkeypatch, "gazebo", edit)
     checks = _checks(_validate(gazebo_model, "gazebo", capsys, 1), "gazebo")
-    assert any(check["ok"] is False and check["field"] == field
-               and (name is None or check["name"] == name) for check in checks)
+    failures = {(check["field"], check.get("name")) for check in checks if check["ok"] is False}
+    assert (field, name) in failures
 
 
 @pytest.mark.parametrize("target", sorted(TARGETS))
