@@ -136,7 +136,7 @@ def test_usd_dynamic_mesh_rejects_none(tmp_path, anchored, monkeypatch, guard_re
 
 @pytest.mark.parametrize("body_state", ["static", "kinematic"])
 def test_usd_none_on_static_or_kinematic_mesh_is_idempotent(tmp_path, monkeypatch, body_state):
-    from asset_converter import isaac
+    from asset_converter.backends.isaac import model as isaac
 
     urdf = _urdf(tmp_path, _collision("cavity"))
     seed = convert_urdf(urdf, tmp_path / "seed")
@@ -214,7 +214,8 @@ def _loss_reason(stderr, target, value):
 def test_mujoco_single_mesh_rejects_non_hull_and_reports_loss(
     tmp_path, value, capsys, monkeypatch, guard_removed,
 ):
-    from asset_converter.backends import mujoco as backend
+    from asset_converter.backends.mujoco import convert_urdf as convert_mjcf
+    from asset_converter.backends.mujoco import model as backend
 
     # A primitive on a different link does not decompose the tray mesh.
     other = (f'<link name="foot">{INERTIAL}'
@@ -235,7 +236,7 @@ def test_mujoco_single_mesh_rejects_non_hull_and_reports_loss(
 
         monkeypatch.setattr(backend, "report_collision_losses", report_without_rejection)
     with pytest.raises(ConvertError, match=re.escape(rejection)):
-        output = backend.convert_urdf(urdf, tmp_path / "out", contact=_link_setting(tmp_path, value))
+        output = convert_mjcf(urdf, tmp_path / "out", contact=_link_setting(tmp_path, value))
         model = mujoco.MjModel.from_xml_path(str(output))
         # The requested tray collision was published as a single colliding mesh.
         tray = model.body("tray").id

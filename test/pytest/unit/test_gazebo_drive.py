@@ -16,7 +16,7 @@ EFFORT = ("gz-sim-apply-joint-force-system", "gz::sim::systems::ApplyJointForce"
     pytest.param('<frame name="mount" attached_to="base"/>', "mount", id="reduced-to-frame"),
 ])
 def test_add_joint_plugin_rejects_undrivable_joint(joint_xml, joint):
-    from asset_converter.gazebo_drive import add_joint_plugin
+    from asset_converter.backends.gazebo.drive import add_joint_plugin
 
     model = ET.fromstring(f'<model name="arm"><link name="base"/>{joint_xml}</model>')
     with pytest.raises(ValueError, match=joint):
@@ -25,7 +25,7 @@ def test_add_joint_plugin_rejects_undrivable_joint(joint_xml, joint):
 
 
 def test_add_joint_plugin_rejects_second_controller_for_same_joint():
-    from asset_converter.gazebo_drive import add_joint_plugin
+    from asset_converter.backends.gazebo.drive import add_joint_plugin
 
     model = ET.fromstring("""
         <model name="arm">
@@ -47,7 +47,7 @@ def test_add_joint_plugin_rejects_second_controller_for_same_joint():
 
 @pytest.mark.parametrize("effort", [None, "inf", "0"], ids=["unspecified", "sdformat-default", "zero"])
 def test_controller_distinguishes_unbounded_effort_from_zero(effort):
-    from asset_converter.gazebo_drive import add_joint_plugin
+    from asset_converter.backends.gazebo.drive import add_joint_plugin
 
     model = ET.fromstring("""
         <model name="arm"><joint name="wheel" type="revolute"><axis><limit/></axis></joint></model>
@@ -67,7 +67,7 @@ def test_controller_distinguishes_unbounded_effort_from_zero(effort):
 @pytest.mark.parametrize("effort", ["invalid", "-1", "NaN"])
 @pytest.mark.parametrize("controller", [POSITION, VELOCITY], ids=["position", "velocity"])
 def test_add_joint_plugin_rejects_invalid_effort(controller, effort):
-    from asset_converter.gazebo_drive import add_joint_plugin
+    from asset_converter.backends.gazebo.drive import add_joint_plugin
 
     model = ET.fromstring(f"""
         <model name="arm"><joint name="wheel" type="revolute">

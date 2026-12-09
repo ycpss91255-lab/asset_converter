@@ -6,7 +6,7 @@ from collections import Counter, defaultdict
 from pxr import Sdf, Usd, UsdGeom, UsdPhysics
 
 from asset_converter.contact_usd import _link_name, _owner_link
-from asset_converter.convert import ConvertError
+from asset_converter.errors import ConvertError
 from asset_converter.ir.collision import Approximation
 from asset_converter.usd_layers import edit_target_for_layer
 

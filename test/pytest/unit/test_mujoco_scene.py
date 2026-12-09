@@ -51,6 +51,12 @@ def _emit(scene, capsys):
     return Path(captured.out.strip()), captured.err
 
 
+def test_mujoco_scene_output_matches_golden(layout, capsys, assert_golden_tree):
+    product, _ = _emit(layout, capsys)
+    assert product == layout.parent / "out" / "scene.xml"
+    assert_golden_tree("scene-mujoco", product.parent)
+
+
 def _reference_quat(rpy):
     module = {"harmonic": "gz.math7", "ionic": "gz.math8"}[os.environ["GZ_DISTRO"]]
     gz_math = importlib.import_module(module)

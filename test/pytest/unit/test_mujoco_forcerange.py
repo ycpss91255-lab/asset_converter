@@ -4,12 +4,13 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from asset_converter.backends import mujoco
+from asset_converter.backends.mujoco.model import force_range_attrs
 from asset_converter.convert import ConvertError
 
 
 @pytest.mark.parametrize("effort", [12.0, None, 0.0], ids=["limited", "missing", "zero"])
 def test_force_range_attrs(effort):
-    attrs = mujoco.force_range_attrs(effort)
+    attrs = force_range_attrs(effort)
     if effort == 12.0:
         assert attrs["forcelimited"] == "true"
         assert tuple(map(float, attrs["forcerange"].split())) == (-12, 12)
@@ -21,7 +22,7 @@ def test_force_range_attrs(effort):
 @pytest.mark.parametrize("effort", [-2.0, float("nan")], ids=["negative", "nan"])
 def test_force_range_attrs_rejects_invalid_effort(effort):
     with pytest.raises(ValueError):
-        mujoco.force_range_attrs(effort)
+        force_range_attrs(effort)
 
 
 def _urdf(tmp_path, effort):

@@ -3,7 +3,7 @@
 from functools import cache
 from pathlib import Path
 
-from asset_converter.convert import ConvertError
+from asset_converter.errors import ConvertError
 from asset_converter.ir.collision import Approximation
 from asset_converter.preflight import resolve_mesh_uri
 

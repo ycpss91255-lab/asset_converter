@@ -7,8 +7,10 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
-from asset_converter.backends.mujoco import _publish, stage_model
-from asset_converter.convert import ConvertError, _model_input
+from asset_converter.backends.mujoco.model import write_model
+from asset_converter.backends.mujoco.publish import REPORT_FILENAME, publish_mjcf
+from asset_converter.errors import ConvertError
+from asset_converter.model_input import load_model, model_input
 from asset_converter.ir.scene import Scene
 from asset_converter.loss_report import LossReport
 
@@ -50,8 +52,10 @@ def _assemble(scene, packages, models, stage):
     instances.extend((obj.name, obj) for obj in scene.objects)
     for name, instance in instances:
         if instance.model not in converted:
-            with _model_input(Path(instance.model), packages, None) as (urdf, roots):
-                xml, losses = stage_model(urdf, models, roots)
+            with model_input(Path(instance.model), packages, None) as (urdf, roots):
+                model = load_model("mujoco", urdf, roots)
+                losses = LossReport("mujoco")
+                xml = models / write_model(model, models, losses)
             converted[instance.model] = xml.read_text(encoding="utf-8"), losses
         model_xml, losses = converted[instance.model]
         # Each attachment needs its own spec, including repeated instances of one model.
@@ -78,10 +82,10 @@ def _assemble(scene, packages, models, stage):
     xml.write_text(spec.to_xml(), encoding="utf-8")
     mujoco.MjSpec.from_file(str(xml)).compile()
     report.emit()
-    report.write_json(stage / "conversion_report.json")
+    report.write_json(stage / REPORT_FILENAME)
 
 
-def convert_scene(scene: Scene, output: str | Path, packages=None) -> Path:
+def emit_scene(scene: Scene, output: str | Path, packages=None) -> Path:
     out = Path(output).resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
@@ -93,5 +97,5 @@ def convert_scene(scene: Scene, output: str | Path, packages=None) -> Path:
             _assemble(scene, packages, models, stage)
         except mujoco.FatalError as exc:
             raise ConvertError(f"cannot assemble MuJoCo scene: {exc}") from exc
-        _publish(stage, out, "scene.xml")
+        publish_mjcf(stage, out, Path("scene.xml"))
     return out / "scene.xml"

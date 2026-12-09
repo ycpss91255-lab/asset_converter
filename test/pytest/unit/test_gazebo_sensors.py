@@ -10,7 +10,7 @@ import pytest
 
 from asset_converter.convert import ConvertError, convert_model
 from asset_converter.frontends.sensors import load_sensors
-from asset_converter.gazebo_sensors import preserve_sensor_mounts, write_sensors
+from asset_converter.backends.gazebo.sensors import preserve_sensor_mounts, write_sensors
 from asset_converter.ir.model import Sensor
 from asset_converter.loss_report import LossReport
 
@@ -135,7 +135,7 @@ def test_preserve_mount_keeps_same_named_link_and_joint_extensions_distinct(gaze
 
 @REQUIRES_GZ
 def test_parser_dropping_sensor_mount_aborts_conversion(sensor_arm, tmp_path, monkeypatch):
-    from asset_converter import gazebo
+    from asset_converter.backends.gazebo import model as gazebo
 
     run_gz_sdf = gazebo._gz_sdf
 
@@ -193,7 +193,7 @@ def test_strict_sensor_loss_preserves_previous_model(sensor_arm, tmp_path):
     pytest.param(181, math.pi, math.pi, id="partial"),
 ])
 def test_horizontal_scan_max_angle_preserves_sampling_interval(samples, span, expected_span):
-    from asset_converter.gazebo_sensors import horizontal_scan_max_angle
+    from asset_converter.backends.gazebo.sensors import horizontal_scan_max_angle
 
     minimum = -0.75
     maximum = horizontal_scan_max_angle(minimum, minimum + span, samples)
@@ -202,7 +202,7 @@ def test_horizontal_scan_max_angle_preserves_sampling_interval(samples, span, ex
 
 @pytest.mark.parametrize("span", [0, -0.1, math.tau + 0.1], ids=["zero", "reversed", "over-turn"])
 def test_horizontal_scan_max_angle_rejects_invalid_span(span):
-    from asset_converter.gazebo_sensors import horizontal_scan_max_angle
+    from asset_converter.backends.gazebo.sensors import horizontal_scan_max_angle
 
     with pytest.raises(ValueError, match="invalid horizontal lidar span"):
         horizontal_scan_max_angle(0.0, span, 360)

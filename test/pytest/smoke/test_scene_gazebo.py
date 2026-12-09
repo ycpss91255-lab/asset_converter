@@ -72,6 +72,12 @@ def _numbers(element, path):
     return tuple(map(float, value.split()))
 
 
+def test_gazebo_scene_output_matches_golden(layout, capsys, assert_golden_tree):
+    product = _emit(layout, capsys)
+    assert product == layout.parent / "out" / "scene.sdf"
+    assert_golden_tree("scene-gazebo", product.parent, mount=layout.parent / "assets")
+
+
 def test_scene_writes_model_includes_physics_and_world_systems(layout, capsys):
     product = _emit(layout, capsys)
     first = product.read_bytes()

@@ -27,7 +27,7 @@ from pxr import Tf, Usd, UsdGeom
 from asset_converter.collision_usd import apply_mesh_approximations
 from asset_converter.contact import load_model_contact
 from asset_converter.contact_usd import apply_contact
-from asset_converter.convert import ConvertError
+from asset_converter.errors import ConvertError
 from asset_converter.drive import apply_drives
 from asset_converter.loss_report import LossReport
 from asset_converter.sensors.apply import apply_sensors
@@ -93,7 +93,7 @@ def _convert_with_new_registry(urdf, stage, ros_packages) -> Path:
     with tempfile.TemporaryDirectory(dir=stage.parent) as tmp:
         reply = Path(tmp) / "result"
         result = subprocess.run(
-            [sys.executable, "-m", "asset_converter.isaac", str(urdf), str(stage), str(reply)],
+            [sys.executable, "-m", "asset_converter.backends.isaac.model", str(urdf), str(stage), str(reply)],
             input=json.dumps(ros_packages), text=True,
         )
         if not reply.is_file():
@@ -117,6 +117,11 @@ def _register_depth_losses(report: LossReport, sensors) -> None:
                 reason=("depthSensor:min/maxDistance is disparity post-processing and has "
                         "no effect on ideal depth; clippingRange is render clipping"),
             )
+
+
+def write_model(model, stage, report):
+    return convert_into(model.urdf, stage, model.packages, model.contact,
+                        model.drives, model.sensors, report)
 
 
 def convert_into(urdf, stage, packages, contact, drives, sensor_list, report: LossReport) -> Path:

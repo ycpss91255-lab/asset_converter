@@ -6,7 +6,7 @@ import mujoco
 import pytest
 
 from asset_converter.backends.mujoco import convert_urdf
-from asset_converter.backends.mujoco_sensors import write_optical_sensors
+from asset_converter.backends.mujoco.sensors import write_optical_sensors
 from asset_converter.convert import ConvertError
 from asset_converter.frontends.sensors import load_sensors
 

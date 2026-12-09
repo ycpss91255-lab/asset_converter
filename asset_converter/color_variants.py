@@ -8,7 +8,7 @@ from pathlib import Path
 
 from pxr import Gf, Sdf, Tf, Usd, UsdGeom, UsdPhysics, UsdShade
 
-from asset_converter.convert import ConvertError
+from asset_converter.errors import ConvertError
 
 
 def _tables(table, key):
