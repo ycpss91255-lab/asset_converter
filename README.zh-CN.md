@@ -99,10 +99,14 @@ python -m asset_converter model test/pytest/fixtures/tilt_tray/tilt_tray.urdf.xa
 
 ## 场景配置（`scene.toml`）
 
-用 `--target` 选择 `isaac`、`gazebo` 或 `mujoco`。命令会校验场景和模型文件。MuJoCo 会输出 `OUT/scene.xml`，并将转换损失记录在 `OUT/conversion_report.json`。
+用 `--target` 选择 `isaac`、`gazebo` 或 `mujoco`。命令会校验场景和模型文件。场景中的物体和光源名称必须互不重复。
+
+- 使用 Gazebo 时，每个 `model` 字段指向模型文件，例如 `robots/arm/model.sdf`。libsdformat 校验 world 和引用的模型后，命令会输出 `OUT/scene.sdf`。
+- MuJoCo 会输出 `OUT/scene.xml`，并将转换损失记录在 `OUT/conversion_report.json`。
+- Isaac 的场景输出尚未实现，命令会在校验后返回退出码 1（#228）。
 
 ```bash
-just docker run -- python -m asset_converter scene scene.toml --target isaac -o OUT --package sim_asset=/assets
+just docker run -- python -m asset_converter scene scene.toml --target gazebo -o OUT --package sim_asset=/assets
 ```
 
 模型路径相对于 `sim_asset` 挂载根目录（本例中为 `/assets`），默认为当前工作目录。`package://NAME/path` 使用对应的 `--package NAME=PATH` 解析。如果软件包根目录使用相对路径，则以 TOML 文件所在目录为基准。
@@ -111,11 +115,11 @@ just docker run -- python -m asset_converter scene scene.toml --target isaac -o 
 schema = 1
 
 [robot]
-model = "robots/arm.urdf"
+model = "robots/arm/model.sdf"
 
 [[objects]]
 name = "crate"
-model = "props/crate.urdf"
+model = "props/crate/model.sdf"
 pose = { xyz = [1, 0, 0.5], rpy = [0, 0, 1.57] }
 
 [physics]

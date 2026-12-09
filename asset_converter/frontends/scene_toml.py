@@ -96,7 +96,7 @@ def load_scene(path: str | Path, packages: Mapping[str, str | Path] | None = Non
     base = path.absolute().parent
     roots = {name: base / root for name, root in (packages or {}).items()}
     mount = roots.get("sim_asset", Path.cwd())
-    return Scene(
+    scene = Scene(
         physics=_build(ScenePhysics, "physics", **physics),
         ground=ground,
         robot=_model_entry(SceneRobot, data["robot"], "robot", mount, roots),
@@ -104,3 +104,10 @@ def load_scene(path: str | Path, packages: Mapping[str, str | Path] | None = Non
                       for key, entry in _entries(data, "objects")),
         lights=tuple(_light(entry, key) for key, entry in _entries(data, "light")),
     )
+    names = set()
+    for key, entries in (("objects", scene.objects), ("light", scene.lights)):
+        for index, entry in enumerate(entries):
+            if entry.name in names:
+                raise IRError(f"{key}[{index}].name", f"duplicate scene name {entry.name!r}")
+            names.add(entry.name)
+    return scene
