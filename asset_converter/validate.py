@@ -21,6 +21,8 @@ def register_validate(subparsers, package):
     parser.add_argument("--package", action="append", type=package, default=[], metavar="NAME=PATH")
     parser.add_argument("--actuation", help="config/actuation.toml")
     parser.add_argument("--sensors", help="config/sensors.toml")
+    parser.add_argument("--sensor-root", type=Path, metavar="DIR",
+                        help="resolve schema 1.1 sensor models under DIR")
     parser.add_argument("--contact", help="config/contact.toml")
     parser.set_defaults(handler=_run)
 
@@ -80,10 +82,11 @@ def _target_report(target, urdf, packages, out, args):
     from asset_converter.checks.urdf_physics import urdf_physics
 
     path = convert_model(target, urdf, out, packages=packages, actuation=args.actuation,
-                         sensors=args.sensors, contact=args.contact)
+                         sensors=args.sensors, sensor_root=args.sensor_root, contact=args.contact)
     robot = ET.parse(urdf).getroot()
     try:
-        expected, weld_names, root = urdf_physics(robot, target, args.sensors)
+        expected, weld_names, root = urdf_physics(robot, target, args.sensors,
+                                                  sensor_root=args.sensor_root)
     except (AttributeError, KeyError) as exc:
         raise ValueError(f"incomplete URDF physics in {urdf}: {exc}") from exc
     error = None

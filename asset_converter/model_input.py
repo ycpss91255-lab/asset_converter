@@ -36,7 +36,7 @@ class ModelInput:
 
 
 def load_model(target, urdf, packages, contact=None, actuation=None, sensors=None,
-               *, skip_unit_check=False) -> ModelInput:
+               *, sensor_root=None, skip_unit_check=False) -> ModelInput:
     try:
         root = check_urdf(urdf, packages, target=target, skip_unit_check=skip_unit_check)
     except PreflightError as exc:
@@ -53,7 +53,8 @@ def load_model(target, urdf, packages, contact=None, actuation=None, sensors=Non
     sensor_list = None
     if sensors is not None:
         links = root.findall("link") if target == "mujoco" else root.iter("link")
-        sensor_list = load_sensors(sensors, {link.get("name") for link in links})
+        sensor_list = load_sensors(sensors, {link.get("name") for link in links},
+                                   sensor_root=sensor_root)
     if target == "mujoco":
         contact = load_model_contact(contact, root)
     robot = parse_robot(root, urdf, drives=drives, sensors=sensor_list)
