@@ -61,6 +61,12 @@ def report_collision_losses(collisions, report, urdf_dir, packages):
                 report.register(kind="collision", name=c.label, field="approximation",
                                 value=c.approximation, status="unsupported", reason=reason)
                 rejected.append(f"{c.label}={c.approximation}")
+        elif report.target == "isaac":
+            for c in meshes:
+                if c.approximation == Approximation.HULL and convex(c.mesh) is False:
+                    report.register(kind="collision", name=c.label, field="approximation",
+                                    value=c.approximation, status="approximated",
+                                    reason="the convex hull fills concavities in the collision mesh")
         else:
             for c in meshes:
                 if c.approximation == Approximation.HULL:
