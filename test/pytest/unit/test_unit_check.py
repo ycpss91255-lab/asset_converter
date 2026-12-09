@@ -129,8 +129,7 @@ def test_reconversion_without_override_clears_skipped_check(tmp_path, capsys, ta
     assert json.loads(report.read_bytes())["skipped_checks"] == ["unit"]
 
     assert main(args) == 0, capsys.readouterr().err
-    if report.exists():
-        assert "skipped_checks" not in json.loads(report.read_bytes())
+    assert "skipped_checks" not in json.loads(report.read_bytes())
 
 
 @pytest.mark.parametrize("target", _TARGETS)
