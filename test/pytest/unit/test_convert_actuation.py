@@ -5,7 +5,7 @@ import pytest
 from pxr import Sdf, Usd, UsdPhysics
 
 from asset_converter.convert import convert_urdf
-from asset_converter.drive import urdf_joint_name
+from asset_converter.drive import DriveError, urdf_joint_name
 from asset_converter.frontends.actuation import ActuationError
 
 _INERTIAL = (
@@ -173,6 +173,24 @@ def test_isaac_writes_max_joint_velocity_from_actuation(tmp_path, free_config):
     for name in joints.keys() - expected.keys():
         attr = joints[name].GetAttribute(attr_name)
         assert not (attr and attr.HasAuthoredValueOpinion()), name
+
+
+@pytest.mark.parametrize(("joint", "key"), [
+    ("rj", "velocity_limit_rad_s"),
+    ("pj", "velocity_limit_m_s"),
+])
+def test_isaac_rejects_negative_joint_velocity_limit(tmp_path, joint, key):
+    urdf, toml = _write(tmp_path, f"""
+        schema_version = "1.0"
+        [[joint]]
+        joint = "{joint}"
+        mode = "effort"
+        [joint.extras]
+        {key} = -0.5
+    """)
+    with pytest.raises(DriveError) as exc:
+        convert_urdf(urdf, tmp_path / "out", actuation=toml)
+    assert str(exc.value) == f"{joint}.{key}: must be >= 0"
 
 
 @pytest.mark.parametrize(
