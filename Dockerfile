@@ -423,6 +423,7 @@ COPY asset_converter/ /pytest_pkg/asset_converter/
 COPY seed/ /pytest_seed/
 COPY test/pytest/ /pytest_test/
 COPY README*.md /pytest_test/
+COPY doc/ingestion-fidelity.md /pytest_test/doc/ingestion-fidelity.md
 COPY README*.md /lint/
 ENV SIMREADY_REPORT=/tmp/robot-body.json
 COPY --from=simready-validator /tmp/robot-body.json /tmp/robot-body.json

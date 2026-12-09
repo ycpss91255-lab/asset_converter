@@ -104,6 +104,7 @@ python -m asset_converter model test/pytest/fixtures/tilt_tray/tilt_tray.urdf.xa
 ```
 
 換成自己的機器人時，請替換模型與 TOML 路徑，並將 `test_meshes=..` 改成網格 URI 中的套件名及其相對於模型的目錄。指令會展開 xacro、檢查網格路徑與質量，並印出根 USD 路徑。範例的根檔是 `out/tilt_tray/tilt_tray.usda`，搬移時須一併保留同層的 `Payload/` 目錄。
+各目標格式能保留哪些模型資訊，請見 [URDF 轉換保真度評估](doc/ingestion-fidelity.md)。
 
 ## 場景配置（`scene.toml`）
 
