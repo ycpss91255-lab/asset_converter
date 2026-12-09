@@ -1,10 +1,11 @@
+import os
 import shutil
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
 
-from asset_converter import gazebo
+from asset_converter.backends.gazebo import model as gazebo
 from asset_converter.convert import ConvertError, convert_model
 
 
@@ -42,6 +43,27 @@ def test_republish_replaces_model_files_and_keeps_other_files(tmp_path):
     assert mesh.read_bytes() == MESH_URDF.with_name("base_visual.obj").read_bytes()
     for path in notes:
         assert path.read_bytes() == b"user file"
+
+
+def test_republish_creates_no_backup_directories_in_output(gazebo_model, tmp_path, monkeypatch):
+    out = tmp_path / "models"
+    product = convert_model("gazebo", gazebo_model, out)
+    product.write_bytes(b"previous sdf")
+    # Observe the user-visible tree during replacement. The publisher cleans
+    # up on success, so a comparison after it returns would miss the backups.
+    mkdir = os.mkdir
+    created = []
+
+    def observe_mkdir(path, *args, **kwargs):
+        result = mkdir(path, *args, **kwargs)
+        if Path(path).is_relative_to(out):
+            created.append(Path(path).relative_to(out))
+        return result
+
+    monkeypatch.setattr(os, "mkdir", observe_mkdir)
+    assert convert_model("gazebo", gazebo_model, out) == product
+    assert ET.parse(product).find("model").get("name") == "arm"
+    assert created == []
 
 
 @pytest.mark.parametrize("existing", [False, True], ids=["new", "existing"])

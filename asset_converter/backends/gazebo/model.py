@@ -8,11 +8,11 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from asset_converter.collision_report import report_collision_losses
-from asset_converter.contact import DEFAULT_FRICTION, load_model_contact
-from asset_converter.convert import ConvertError
-from asset_converter.gazebo_drive import write_drives
-from asset_converter.gazebo_mesh import bundle_meshes
-from asset_converter.gazebo_sensors import preserve_sensor_mounts, write_sensors
+from asset_converter.contact import DEFAULT_FRICTION
+from asset_converter.errors import ConvertError
+from asset_converter.backends.gazebo.drive import write_drives
+from asset_converter.backends.gazebo.mesh import bundle_meshes
+from asset_converter.backends.gazebo.sensors import preserve_sensor_mounts, write_sensors
 from asset_converter.ir.model import Sensor
 from asset_converter.loss_report import LossReport
 from asset_converter.world_link import WORLD_LINK_NAME, WorldLinkError, urdf_has_world_link
@@ -165,16 +165,16 @@ def _parse_urdf(
     return root
 
 
-def convert_into(urdf, stage, packages, contact, drives, sensor_list, report: LossReport) -> Path:
-    sensors = sensor_list or ()
-    contact = load_model_contact(contact, urdf)
+def write_model(inputs, stage, report: LossReport) -> Path:
+    urdf, packages, contact = inputs.urdf, inputs.packages, inputs.contact
+    sensors = inputs.sensors or ()
     root = _parse_urdf(urdf, stage, contact.friction, sensors)
     model = root.find("model")
     name = model.get("name", "")
     if not name or Path(name).name != name or name == "..":
         raise ConvertError(f"invalid Gazebo model directory name: {name!r}")
     write_sensors(model, sensors, report)
-    write_drives(model, drives or {}, report)
+    write_drives(model, inputs.drives or {}, report)
     directory = stage / name
     directory.mkdir()
     bundle_meshes(root, urdf.parent, packages or {}, directory / "meshes")

@@ -96,6 +96,7 @@ python -m asset_converter model test/pytest/fixtures/tilt_tray/tilt_tray.urdf.xa
 ```
 
 自分のロボットではモデルと TOML のパスを差し替え、`test_meshes=..` をメッシュ URI のパッケージ名とモデルからの相対ディレクトリに置き換えます。コマンドは xacro を展開し、メッシュの参照先と質量を検査して、ルート USD のパスを表示します。この例では `out/tilt_tray/tilt_tray.usda` を開きます。移動するときは同じ階層の `Payload/` ディレクトリも一緒に移動してください。
+各ターゲットで保持される情報は、[URDF 変換の再現性評価（繁体字中国語）](doc/ingestion-fidelity.md)を参照してください。
 
 ## シーンの構成（`scene.toml`）
 

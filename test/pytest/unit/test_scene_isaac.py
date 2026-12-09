@@ -9,6 +9,7 @@ from pxr import Sdf, Usd, UsdGeom, UsdLux, UsdPhysics, UsdUtils
 from asset_converter import cli
 from asset_converter.convert import ConvertError
 from asset_converter.frontends.scene_toml import load_scene
+from asset_converter.scene_isaac import emit_scene
 
 
 _LAYOUT = Path(__file__).resolve().parents[1] / "fixtures" / "scene" / "layout.toml"
@@ -80,6 +81,13 @@ def test_same_layout_produces_identical_scene_usda(layout, tmp_path):
     assert (first / "scene.usda").read_bytes() == (second / "scene.usda").read_bytes()
 
 
+def test_isaac_scene_output_matches_golden(layout, tmp_path, assert_golden_tree):
+    scene, mount = layout
+    out = tmp_path / "out"
+    _emit(scene, out, "--package", f"sim_asset={mount}")
+    assert_golden_tree("scene-isaac", out)
+
+
 def test_scene_authors_si_gravity_and_uses_schema_attributes(layout, tmp_path):
     scene, mount = layout
     stage = _emit(scene, tmp_path / "out", "--package", f"sim_asset={mount}")
@@ -133,5 +141,5 @@ def test_isaac_emitter_reports_unresolved_model_dependencies(layout, tmp_path, m
         layer.Save()
 
     with pytest.raises(ConvertError, match="unresolved scene dependencies") as exc:
-        cli._SCENE_EMITTERS["isaac"](ir, str(tmp_path / "out"))
+        emit_scene(ir, str(tmp_path / "out"))
     assert missing in str(exc.value)

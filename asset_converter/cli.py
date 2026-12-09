@@ -11,14 +11,14 @@ import sys
 from pathlib import Path
 from typing import Sequence
 
-from asset_converter.convert import ConvertError, convert_model
+from asset_converter.backends import BACKENDS, get_backend
+from asset_converter.convert import convert_model
+from asset_converter.errors import ConvertError
 from asset_converter.frontends.scene_toml import load_scene
-from asset_converter.scene_gazebo import emit_scene as emit_gazebo_scene
 
 EXIT_OK = 0
 EXIT_FAILED = 1
 EXIT_USAGE = 2
-_TARGETS = ("isaac", "gazebo", "mujoco")
 
 
 class _Parser(argparse.ArgumentParser):
@@ -36,34 +36,8 @@ def _package(value: str) -> tuple[str, str]:
     return name, path
 
 
-def _scene_stub(target, scene, output, packages):
-    raise ConvertError(f"scene target {target} not implemented yet (#228/#229/#230)")
-
-
-def _isaac_scene(scene, output, packages=None):
-    from asset_converter.scene_isaac import emit_scene
-
-    return emit_scene(scene, output)
-
-
-def _gazebo_scene(scene, output, packages):
-    return emit_gazebo_scene(scene, output)
-
-
-def _mujoco_scene(scene, output, packages):
-    from asset_converter.backends.mujoco_scene import convert_scene
-    return convert_scene(scene, output, packages)
-
-
-_SCENE_EMITTERS = {
-    "isaac": _isaac_scene,
-    "gazebo": _gazebo_scene,
-    "mujoco": _mujoco_scene,
-}
-
-
 def _target_and_output(parser):
-    parser.add_argument("--target", required=True, choices=_TARGETS,
+    parser.add_argument("--target", required=True, choices=tuple(BACKENDS),
                         help="simulator backend")
     parser.add_argument("-o", "--output", required=True, metavar="OUT",
                         help="output directory")
@@ -120,7 +94,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             base = Path(args.scene).absolute().parent
             packages = {name: base / root for name, root in args.package}
             scene = load_scene(args.scene, packages=packages)
-            product = _SCENE_EMITTERS[args.target](scene, args.output, packages)
+            product = get_backend(args.target).emit_scene(scene, args.output, packages)
         else:
             product = _model(args)
     except (ValueError, OSError) as e:

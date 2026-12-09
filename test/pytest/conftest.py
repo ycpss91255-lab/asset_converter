@@ -1,8 +1,50 @@
+import hashlib
+import json
+import os
 import shutil
+import subprocess
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import mujoco
 import pytest
+
+
+@pytest.fixture
+def assert_golden_tree():
+    fixtures = Path(__file__).parent / "fixtures"
+
+    def compare(case, output, *, mount=None):
+        native_version = None
+        if case == "model-gazebo":
+            # The captured baseline is Harmonic. Check the native version before
+            # mapping just the two version tags to their captured bytes.
+            native = subprocess.check_output(["gz", "sdf", "-p", fixtures / "gazebo/arm.urdf"])
+            native_version = ET.fromstring(native).attrib["version"].encode("ascii")
+            case = "model-gazebo-1.11"
+        actual = {}
+        for path in sorted(output.rglob("*")):
+            name = path.relative_to(output).as_posix()
+            if path.is_dir():
+                actual[name + "/"] = None  # Include empty directories such as arm/meshes.
+                continue
+            data = path.read_bytes()
+            if native_version is not None and name in {"arm/model.sdf", "arm/model.config"}:
+                tag = b'<sdf version="' + native_version + b'">'
+                assert data.count(tag) == 1
+                data = data.replace(tag, b'<sdf version="1.11">')
+            if mount is not None and name == "scene.sdf":
+                # The three include URIs contain this test's absolute mount.
+                prefix = b"<uri>" + os.fsencode(mount) + b"/"
+                assert data.count(prefix) == 3
+                data = data.replace(prefix, b"<uri>{ASSET_ROOT}/")
+            actual[name] = hashlib.sha256(data).hexdigest()
+        assert actual, f"empty output for {case}"
+        golden = fixtures / "backend_goldens" / f"{case}.json"
+        assert golden.is_file(), f"Missing golden {case}: {json.dumps(actual)}"
+        assert actual == json.loads(golden.read_text())
+
+    return compare
 
 
 @pytest.fixture
