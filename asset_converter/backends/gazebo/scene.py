@@ -5,7 +5,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from asset_converter.convert import ConvertError
+from asset_converter.errors import ConvertError
 from asset_converter.ir.model import Pose
 from asset_converter.ir.scene import Scene, SceneLight
 
@@ -49,7 +49,7 @@ def _ground(world: ET.Element) -> None:
         ET.SubElement(plane, "size").text = "100 100"
 
 
-def emit_scene(scene: Scene, output: str | Path) -> Path:
+def emit_scene(scene: Scene, output: str | Path, packages=None) -> Path:
     sdf = ET.Element("sdf", version="1.10")
     world = ET.SubElement(sdf, "world", name="scene")
     ET.SubElement(world, "gravity").text = " ".join(map(str, scene.physics.gravity))
@@ -77,7 +77,7 @@ def emit_scene(scene: Scene, output: str | Path) -> Path:
         ET.ElementTree(sdf).write(staged, encoding="utf-8", xml_declaration=True)
         # Gazebo's native bindings belong to the distro Python, outside the
         # converter's virtualenv. Keep its shared libraries in that process.
-        validator = Path(__file__).with_name("checks") / "scene_sdf.py"
+        validator = Path(__file__).resolve().parents[2] / "checks" / "scene_sdf.py"
         result = subprocess.run(["/usr/bin/python3", "-I", validator, staged],
                                 capture_output=True, text=True)
         if result.returncode:

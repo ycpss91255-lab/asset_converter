@@ -381,7 +381,7 @@ def test_post_step_failure_keeps_existing_output_untouched(tmp_path):
 
 
 def test_any_post_step_failure_leaves_no_output(tmp_path, monkeypatch):
-    from asset_converter import isaac
+    from asset_converter.backends.isaac import model as isaac
 
     def boom(*a, **k):
         raise RuntimeError("late failure")

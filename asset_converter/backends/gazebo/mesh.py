@@ -9,7 +9,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
-from asset_converter.convert import ConvertError
+from asset_converter.errors import ConvertError
 from asset_converter.preflight import obj_material_libraries, resolve_mesh_uri
 
 

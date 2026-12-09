@@ -96,7 +96,7 @@ def fake_loss_backend(monkeypatch):
                             status=status, reason="test loss")
             return Path("r.usda")
 
-        monkeypatch.setattr("asset_converter.isaac.convert_into", write_model)
+        monkeypatch.setattr("asset_converter.backends.isaac.model.convert_into", write_model)
 
     return install
 
@@ -222,7 +222,7 @@ def test_isaac_preflight_reports_all_links_without_positive_mass(tmp_path, capsy
     def unexpected_conversion(*args, **kwargs):
         pytest.fail("Isaac conversion started before invalid link masses were reported")
 
-    monkeypatch.setattr("asset_converter.isaac.convert_into", unexpected_conversion)
+    monkeypatch.setattr("asset_converter.backends.isaac.model.convert_into", unexpected_conversion)
     out = tmp_path / "out"
     rc = main(["model", str(urdf), "--target", "isaac", "-o", str(out)])
     err = capsys.readouterr().err

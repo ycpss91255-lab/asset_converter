@@ -4,7 +4,7 @@ from copy import deepcopy
 
 import pytest
 
-from asset_converter import gazebo
+from asset_converter.backends.gazebo import model as gazebo
 from asset_converter.contact import ContactError
 from asset_converter.convert import convert_model
 
