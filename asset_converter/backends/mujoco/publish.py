@@ -4,10 +4,8 @@ import os
 from functools import partial
 from pathlib import Path
 
+from asset_converter.loss_report import REPORT_FILENAME
 from asset_converter.publish import publish
-
-
-REPORT_FILENAME = "conversion_report.json"
 
 
 def publish_mjcf(stage: Path, out: Path, product: Path):

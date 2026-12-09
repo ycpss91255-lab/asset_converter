@@ -43,7 +43,7 @@ just docker run -- python -m asset_converter model robot.urdf.xacro --target isa
 
 連桿質量超過 10000 kg 時也會報錯。若連桿上每個碰撞體的包圍盒體積都可量測且大於零，預檢會將連桿質量除以這些體積的總和。比值超過 1,000,000 kg/m³ 時，請檢查質量與長度單位。
 
-確認模型尺寸與質量正確後，可在 `model` 加上 `--skip-unit-check` 略過單位檢查。其餘預檢照常執行。轉換器會將略過紀錄寫到 stderr，MuJoCo 也會將紀錄寫入 `conversion_report.json`。
+確認模型尺寸與質量正確後，可在 `model` 加上 `--skip-unit-check` 略過單位檢查。其餘預檢照常執行。三個後端都會在 stderr 提示已略過檢查，並將 `"skipped_checks": ["unit"]` 寫入 `OUT/conversion_report.json`。
 
 ### 碰撞網格近似方式
 

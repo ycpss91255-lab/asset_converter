@@ -43,7 +43,7 @@ Preflight checks visual and collision meshes for every target. After applying th
 
 A link mass above 10000 kg also fails preflight. When every collision on a link has a measurable, positive bounding-box volume, preflight divides the link mass by the sum of those volumes. A ratio above 1,000,000 kg/m³ flags a possible mass or length unit error.
 
-For a model whose dimensions and masses you have verified, pass `--skip-unit-check` to `model`. Other preflight checks still run. The converter records the override on stderr and, for MuJoCo, in `conversion_report.json`.
+For a model whose dimensions and masses you have verified, pass `--skip-unit-check` to `model`. Other preflight checks still run. All three backends record the override on stderr and in `OUT/conversion_report.json` as `"skipped_checks": ["unit"]`.
 
 ### Mesh collision approximation
 

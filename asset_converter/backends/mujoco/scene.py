@@ -8,11 +8,11 @@ import mujoco
 import numpy as np
 
 from asset_converter.backends.mujoco.model import write_model
-from asset_converter.backends.mujoco.publish import REPORT_FILENAME, publish_mjcf
+from asset_converter.backends.mujoco.publish import publish_mjcf
 from asset_converter.errors import ConvertError
 from asset_converter.model_input import load_model, model_input
 from asset_converter.ir.scene import Scene
-from asset_converter.loss_report import LossReport
+from asset_converter.loss_report import REPORT_FILENAME, LossReport
 
 
 def _quaternion(rpy):

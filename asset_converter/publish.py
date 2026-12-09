@@ -8,6 +8,8 @@ import tempfile
 from contextlib import ExitStack
 from pathlib import Path
 
+from asset_converter.loss_report import REPORT_FILENAME, LossReport
+
 
 def _replace(src, dst):
     try:
@@ -55,12 +57,15 @@ def _merge_tree(stage, out, scratch, rollback):
         _replace(src, dst)
 
 
-def publish(stage: Path, out: Path, *, merge=_merge_tree) -> None:
+def publish(stage: Path, out: Path, *, merge=_merge_tree, report: LossReport | None = None) -> None:
     """Install a new tree or merge a finished generation into existing output."""
     with ExitStack() as cleanup:
         parent = os.open(out.parent, os.O_RDONLY | os.O_DIRECTORY)
         cleanup.callback(os.close, parent)
         fcntl.flock(parent, fcntl.LOCK_EX)
+        # Refresh an existing report under the lock so a later conversion clears old skips.
+        if report is not None and (report.skip_unit_check or (out / REPORT_FILENAME).is_file()):
+            report.write_json(stage / REPORT_FILENAME)
         if not out.exists():
             stage.replace(out)
             return
