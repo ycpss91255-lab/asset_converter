@@ -4,11 +4,39 @@ import math
 import shlex
 import shutil
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
 import pytest
 from pxr import Usd, UsdGeom, UsdPhysics, UsdShade
+
+
+@pytest.mark.parametrize("strict", [False, True], ids=["warning", "strict"])
+def test_tilt_tray_without_contact_reports_hull_loss(tmp_path, strict):
+    tray = Path(__file__).resolve().parents[1] / "fixtures/tilt_tray"
+    out = tmp_path / "out"
+    command = [
+        sys.executable, "-m", "asset_converter", "model", tray / "tilt_tray.urdf.xacro",
+        "--target", "isaac", "--package", "test_meshes=..",
+        "--actuation", tray / "actuation.toml", "-o", out,
+    ]
+    if strict:
+        command.append("--strict")
+    run = subprocess.run(command, capture_output=True, text=True)
+    assert run.returncode == (1 if strict else 0), run.stderr
+    losses = [line for line in run.stderr.splitlines() if line.startswith("conversion-loss:")]
+    assert len(losses) == 1, run.stderr
+    fields, reason = losses[0].split(" reason=", 1)
+    assert fields == ("conversion-loss: target=isaac status=approximated "
+                      "field=collision/tray/channel.approximation value=convex_hull")
+    assert "concav" in reason.lower()
+    assert any(word in reason.lower() for word in ("fill", "lost", "loss", "remov", "flatten"))
+    if strict:
+        assert "strict conversion failed" in run.stderr
+        assert not out.exists()
+    else:
+        assert (out / "tilt_tray.usda").is_file()
 
 
 def test_reference_robot_xacro_to_usd(tmp_path):

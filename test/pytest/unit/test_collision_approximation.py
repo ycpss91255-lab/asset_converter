@@ -160,12 +160,29 @@ def test_usd_none_on_static_or_kinematic_mesh_is_idempotent(tmp_path, monkeypatc
     config = _link_setting(tmp_path, "none")
     opinions = []
     for folder in ("first", "second"):
-        seed = convert_urdf(urdf, tmp_path / folder, contact=config)
+        seed = convert_urdf(urdf, tmp_path / folder, contact=config, strict=True)
         stage = Usd.Stage.Open(str(seed))
         mesh, = [p for p in stage.Traverse() if p.IsA(UsdGeom.Mesh)]
         assert _usd_token(mesh, seed) == "none"
         opinions.append((seed.parent / "Payload" / "Physics.usda").read_bytes())
     assert opinions[0] == opinions[1]
+
+
+def test_isaac_reports_only_concave_meshes_with_effective_convex_hull(tmp_path, capsys):
+    shutil.copyfile(FIXTURES / "simready" / "base_visual.obj", tmp_path / "cube.obj")
+    urdf = _urdf(tmp_path, _collision("channel") + _collision("decomposed", xyz="1 0 0")
+                 + _collision("cube", '<mesh filename="cube.obj"/>', xyz="2 0 0"))
+    config = _contact(tmp_path, """
+        [collision.link.tray]
+        approximation = "convex_hull"
+        [collision.link.tray.collision.decomposed]
+        approximation = "convex_decomposition"
+    """)
+    convert_urdf(urdf, tmp_path / "out", contact=config)
+    losses = [line.partition(" reason=")[0] for line in capsys.readouterr().err.splitlines()
+              if line.startswith("conversion-loss:")]
+    assert losses == ["conversion-loss: target=isaac status=approximated "
+                      "field=collision/tray/channel.approximation value=convex_hull"]
 
 
 def test_usd_primitive_warns_and_skips_mesh_approximation(tmp_path, capfd, caplog, recwarn):
