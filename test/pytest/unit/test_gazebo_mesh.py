@@ -215,7 +215,7 @@ def textured_dae(gazebo_model, tmp_path, request):
     extension_ns = "{urn:example:blender}"
     material = ET.SubElement(technique, extension_ns + "material", {extension_ns + "slot": "1"})
     ET.SubElement(material, extension_ns + "init_from").text = "paint"
-    ET.ElementTree(root).write(mesh)
+    mesh.write_bytes(b"<!--Before COLLADA-->\n" + ET.tostring(root) + b"\n<!--After COLLADA-->")
     _add_meshes(gazebo_model, visual="package://parts/geometry/cover.dae")
     return package, namespace, version, pixels
 
@@ -272,6 +272,14 @@ def test_dae_rewrite_preserves_xml_comment(relocated_dae, textured_dae):
     assert technique[0].text == "Exporter material settings"
     image = tree.find("library_images/image[@id='red']", {"": namespace})
     assert [comment.text for comment in image.iter(ET.Comment)] == ["Texture filename"]
+
+
+def test_dae_rewrite_drops_comments_outside_root(relocated_dae):
+    dae, _ = relocated_dae
+    contents = dae.read_bytes()
+    assert b"<!--Exporter material settings-->" in contents
+    assert b"Before COLLADA" not in contents
+    assert b"After COLLADA" not in contents
 
 
 def test_malformed_dae_raises_convert_error(gazebo_model, tmp_path):
