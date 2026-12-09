@@ -88,6 +88,21 @@ name = "white"
 bindings = [{ link = "deck", material = "enamel" }]
 ```
 
+## 在 sim_asset CI 中验证模型
+
+在转换器容器内运行以下命令。输入可以是 URDF 或 xacro，软件包路径和 TOML 文件应与转换时一致。有传感器配置时，加上 `--sensors config/sensors.toml`。
+
+```bash
+python -m asset_converter validate test/pytest/fixtures/tilt_tray/portable.urdf.xacro \
+    --target all --package test_meshes=.. \
+    --actuation test/pytest/fixtures/tilt_tray/actuation.toml \
+    --contact test/pytest/fixtures/tilt_tray/contact.toml > validation.json
+```
+
+默认目标是 `all`，也可以指定 `isaac`、`gazebo` 或 `mujoco`。命令在临时目录中转换并读回模型，比较连杆数、关节数、关节类型，以及每个连杆的质量和主惯性矩（相对容差 `1e-6`）。Gazebo 合并固定关节时，按合并后的总质量和相对于共同质心的惯性进行比较。
+
+将 `validation.json` 保存为 CI 构建产物。标准错误输出会列出各目标的结果。退出码 `0` 表示全部通过，`1` 表示转换、读回或比较失败，`2` 表示命令参数有误。
+
 ## 从 SolidWorks 将自己的机器人转换为 USD
 
 1. 从 SolidWorks 将装配体导出为 URDF 包。有颜色的外观网格应保留为带漫反射材质的 DAE 文件。需要保留开口的零件应单独导出碰撞网格。

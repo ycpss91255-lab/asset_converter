@@ -1,0 +1,7 @@
+schema_version = "1.0"
+
+[[sensor]]
+name = "body_imu"
+type = "imu"
+link = "base"
+update_rate_hz = 125

@@ -88,6 +88,21 @@ name = "white"
 bindings = [{ link = "deck", material = "enamel" }]
 ```
 
+## sim_asset CI でのモデル検証
+
+コンバーターのコンテナ内で次のコマンドを実行します。URDF または xacro を指定し、変換時と同じパッケージルートと TOML ファイルを渡します。センサーの設定がある場合は `--sensors config/sensors.toml` を追加します。
+
+```bash
+python -m asset_converter validate test/pytest/fixtures/tilt_tray/portable.urdf.xacro \
+    --target all --package test_meshes=.. \
+    --actuation test/pytest/fixtures/tilt_tray/actuation.toml \
+    --contact test/pytest/fixtures/tilt_tray/contact.toml > validation.json
+```
+
+既定の対象は `all` です。個別に検証する場合は `isaac`、`gazebo`、`mujoco` のいずれかを指定します。一時ディレクトリに変換したモデルを読み戻し、リンク数、関節数、関節の種類、リンクごとの質量と主慣性モーメント（相対許容誤差 `1e-6`）を比較します。Gazebo が固定関節を統合した場合は、合成重心まわりの慣性と合計質量を使います。
+
+`validation.json` を CI の成果物として保存します。標準エラー出力には対象ごとの要約が表示されます。終了コードは全項目の合格が `0`、変換・読み戻し・比較の失敗が `1`、引数の誤りが `2` です。
+
 ## SolidWorks から自作ロボットを USD に変換する
 
 1. SolidWorks のアセンブリを URDF パッケージとしてエクスポートします。色を残す外観メッシュは拡散色を持つ DAE 形式で保存します。開口部を残したい部品には、衝突判定用のメッシュを別に用意します。
