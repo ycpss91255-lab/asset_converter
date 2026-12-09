@@ -8,12 +8,12 @@ from __future__ import annotations
 
 import argparse
 import sys
-from functools import partial
 from pathlib import Path
 from typing import Sequence
 
 from asset_converter.convert import ConvertError, convert_model
 from asset_converter.frontends.scene_toml import load_scene
+from asset_converter.scene_gazebo import emit_scene as emit_gazebo_scene
 
 EXIT_OK = 0
 EXIT_FAILED = 1
@@ -40,14 +40,24 @@ def _scene_stub(target, scene, output, packages):
     raise ConvertError(f"scene target {target} not implemented yet (#228/#229/#230)")
 
 
+def _isaac_scene(scene, output, packages=None):
+    from asset_converter.scene_isaac import emit_scene
+
+    return emit_scene(scene, output)
+
+
+def _gazebo_scene(scene, output, packages):
+    return emit_gazebo_scene(scene, output)
+
+
 def _mujoco_scene(scene, output, packages):
     from asset_converter.backends.mujoco_scene import convert_scene
     return convert_scene(scene, output, packages)
 
 
 _SCENE_EMITTERS = {
-    "isaac": partial(_scene_stub, "isaac"),
-    "gazebo": partial(_scene_stub, "gazebo"),
+    "isaac": _isaac_scene,
+    "gazebo": _gazebo_scene,
     "mujoco": _mujoco_scene,
 }
 

@@ -82,10 +82,14 @@ bindings = [{ link = "deck", material = "enamel" }]
 
 ## 場景配置（`scene.toml`）
 
-用 `--target` 選擇 `isaac`、`gazebo` 或 `mujoco`。指令會驗證場景與模型檔案。MuJoCo 會輸出 `OUT/scene.xml`，並將轉換損失記錄在 `OUT/conversion_report.json`。
+用 `--target` 選擇 `isaac`、`gazebo` 或 `mujoco`。指令會驗證場景與模型檔案。場景中的物件與光源名稱必須互不重複。
+
+- 使用 Gazebo 時，每個 `model` 欄位指向模型檔案，例如 `robots/arm/model.sdf`。libsdformat 驗證 world 與引用的模型後，指令會輸出 `OUT/scene.sdf`。
+- MuJoCo 會輸出 `OUT/scene.xml`，並將轉換損失記錄在 `OUT/conversion_report.json`。
+- Isaac 的場景輸出尚未實作，指令會在驗證後回傳結束碼 1（#228）。
 
 ```bash
-just docker run -- python -m asset_converter scene scene.toml --target isaac -o OUT --package sim_asset=/assets
+just docker run -- python -m asset_converter scene scene.toml --target gazebo -o OUT --package sim_asset=/assets
 ```
 
 模型路徑相對於 `sim_asset` 掛載根目錄（此例為 `/assets`），預設為目前工作目錄。`package://NAME/path` 依對應的 `--package NAME=PATH` 解析。若套件根目錄使用相對路徑，則以 TOML 檔所在目錄為基準。
@@ -94,11 +98,11 @@ just docker run -- python -m asset_converter scene scene.toml --target isaac -o 
 schema = 1
 
 [robot]
-model = "robots/arm.urdf"
+model = "robots/arm/model.sdf"
 
 [[objects]]
 name = "crate"
-model = "props/crate.urdf"
+model = "props/crate/model.sdf"
 pose = { xyz = [1, 0, 0.5], rpy = [0, 0, 1.57] }
 
 [physics]

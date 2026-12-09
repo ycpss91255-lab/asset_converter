@@ -1,8 +1,11 @@
+from functools import partial
 from pathlib import Path
 
 import pytest
 
+from asset_converter import cli
 from asset_converter.cli import main
+from asset_converter.ir.errors import IRError
 from asset_converter.ir.model import Pose
 from asset_converter.ir.scene import Scene
 
@@ -71,6 +74,19 @@ def test_load_scene_accepts_point_light(scene_file):
     assert _load(scene, root).lights[0].type == "point"
 
 
+@pytest.mark.parametrize(("original", "duplicate", "field"), [
+    ("right_crate", "left_crate", "objects[1].name"),
+    ("lamp", "sun", "light[1].name"),
+    ("lamp", "right_crate", "light[1].name"),
+], ids=["two-objects", "two-lights", "object-and-light"])
+def test_load_scene_rejects_duplicate_names(scene_file, original, duplicate, field):
+    scene, root = scene_file
+    _replace(scene, f'name = "{original}"', f'name = "{duplicate}"')
+    with pytest.raises(IRError) as exc:
+        _load(scene, root)
+    assert exc.value.field == field
+
+
 @pytest.mark.parametrize(("anchor", "key", "section"), [
     ("schema = 1", "isaac", ""),
     ("[physics]", "substeps", "physics"),
@@ -122,15 +138,37 @@ def test_load_scene_reports_invalid_field(scene_file, old, new, parent, field):
         assert parent in str(exc.value)
 
 
+@pytest.mark.parametrize("target", ["isaac", "gazebo", "mujoco"])
+def test_scene_cli_passes_resolved_models_to_target(scene_file, target, capsys, monkeypatch):
+    scene, root = scene_file
+    _replace(scene, '"robots/arm.urdf"', '"package://robots/arm.urdf"')
+    out = scene.parent / "out"
+
+    def emit(layout, output, packages):
+        assert packages == {"robots": root / "robots", "sim_asset": root}
+        assert Path(layout.robot.model) == root / "robots" / "arm.urdf"
+        assert Path(layout.objects[0].model) == root / "props" / "crate.urdf"
+        assert Path(output) == out
+        return out / "product"
+
+    monkeypatch.setitem(cli._SCENE_EMITTERS, target, emit)
+    rc = main(["scene", str(scene), "--target", target, "-o", str(out),
+               "--package", f"robots={root / 'robots'}", "--package", f"sim_asset={root}"])
+    captured = capsys.readouterr()
+    assert rc == 0, captured.err
+    assert captured.out.strip() == str(out / "product")
+
+
 @pytest.mark.parametrize("target", ["isaac", "gazebo"])
-def test_scene_cli_resolves_packages_and_reaches_target_stub(scene_file, target, capsys):
+def test_scene_cli_resolves_packages_and_reaches_target_stub(scene_file, target, capsys, monkeypatch):
+    monkeypatch.setitem(cli._SCENE_EMITTERS, target, partial(cli._scene_stub, target))
     scene, root = scene_file
     _replace(scene, '"robots/arm.urdf"', '"package://robots/arm.urdf"')
     out = scene.parent / "out"
     rc = main(["scene", str(scene), "--target", target, "-o", str(out),
                "--package", f"robots={root / 'robots'}", "--package", f"sim_asset={root}"])
     captured = capsys.readouterr()
-    assert rc == 1, captured.err
+    assert rc == 1
     assert captured.err == f"error: scene target {target} not implemented yet (#228/#229/#230)\n"
     assert captured.out == ""
     assert not out.exists()
@@ -140,10 +178,17 @@ def test_scene_cli_accepts_relative_models_at_mount_root(scene_file, monkeypatch
     scene, root = scene_file
     (root / "layout.toml").write_bytes(scene.read_bytes())
     monkeypatch.chdir(root)
-    rc = main(["scene", "layout.toml", "--target", "isaac", "-o", "out"])
+
+    def emit(layout, output, packages):
+        assert Path(layout.robot.model) == root / "robots" / "arm.urdf"
+        assert Path(layout.objects[0].model) == root / "props" / "crate.urdf"
+        return Path(output) / "product"
+
+    monkeypatch.setitem(cli._SCENE_EMITTERS, "gazebo", emit)
+    rc = main(["scene", "layout.toml", "--target", "gazebo", "-o", "out"])
     captured = capsys.readouterr()
-    assert rc == 1, captured.err
-    assert captured.err == "error: scene target isaac not implemented yet (#228/#229/#230)\n"
+    assert rc == 0, captured.err
+    assert captured.out.strip() == "out/product"
 
 
 @pytest.mark.parametrize(("old", "new", "diagnostic"), [
