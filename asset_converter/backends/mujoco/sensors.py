@@ -3,7 +3,7 @@
 import math
 import xml.etree.ElementTree as ET
 
-from asset_converter.convert import ConvertError
+from asset_converter.errors import ConvertError
 from asset_converter.ir.model import Sensor
 from asset_converter.loss_report import LossReport
 from asset_converter.world_link import WORLD_LINK_NAME

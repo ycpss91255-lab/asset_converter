@@ -233,8 +233,10 @@ def test_backend_imports_without_pxr():
     result = subprocess.run(
         [sys.executable, "-c",
          "import sys\nsys.modules['pxr'] = None\n"
-         "from asset_converter.backends.mujoco import convert_urdf\n"
-         "assert callable(convert_urdf)"],
+         "from asset_converter.backends.mujoco import convert_urdf, model, scene\n"
+         "from asset_converter.backends.gazebo import scene as gazebo_scene\n"
+         "assert all(map(callable, (convert_urdf, model.write_model, scene.emit_scene, "
+         "gazebo_scene.emit_scene)))"],
         capture_output=True, text=True,
     )
     assert result.returncode == 0, result.stderr

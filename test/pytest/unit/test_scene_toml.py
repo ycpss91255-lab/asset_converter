@@ -1,9 +1,9 @@
-from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from asset_converter import cli
+from asset_converter.backends import BACKENDS
 from asset_converter.cli import main
 from asset_converter.ir.errors import IRError
 from asset_converter.ir.model import Pose
@@ -151,7 +151,7 @@ def test_scene_cli_passes_resolved_models_to_target(scene_file, target, capsys, 
         assert Path(output) == out
         return out / "product"
 
-    monkeypatch.setitem(cli._SCENE_EMITTERS, target, emit)
+    monkeypatch.setitem(BACKENDS, target, SimpleNamespace(emit_scene=emit))
     rc = main(["scene", str(scene), "--target", target, "-o", str(out),
                "--package", f"robots={root / 'robots'}", "--package", f"sim_asset={root}"])
     captured = capsys.readouterr()
@@ -160,8 +160,11 @@ def test_scene_cli_passes_resolved_models_to_target(scene_file, target, capsys, 
 
 
 @pytest.mark.parametrize("target", ["isaac", "gazebo"])
-def test_scene_cli_resolves_packages_and_reaches_target_stub(scene_file, target, capsys, monkeypatch):
-    monkeypatch.setitem(cli._SCENE_EMITTERS, target, partial(cli._scene_stub, target))
+def test_scene_cli_reports_emitter_failure(scene_file, target, capsys, monkeypatch):
+    def fail(scene, output, packages):
+        raise ValueError(f"{target} scene failed")
+
+    monkeypatch.setitem(BACKENDS, target, SimpleNamespace(emit_scene=fail))
     scene, root = scene_file
     _replace(scene, '"robots/arm.urdf"', '"package://robots/arm.urdf"')
     out = scene.parent / "out"
@@ -169,7 +172,7 @@ def test_scene_cli_resolves_packages_and_reaches_target_stub(scene_file, target,
                "--package", f"robots={root / 'robots'}", "--package", f"sim_asset={root}"])
     captured = capsys.readouterr()
     assert rc == 1
-    assert captured.err == f"error: scene target {target} not implemented yet (#228/#229/#230)\n"
+    assert captured.err == f"error: {target} scene failed\n"
     assert captured.out == ""
     assert not out.exists()
 
@@ -184,7 +187,7 @@ def test_scene_cli_accepts_relative_models_at_mount_root(scene_file, monkeypatch
         assert Path(layout.objects[0].model) == root / "props" / "crate.urdf"
         return Path(output) / "product"
 
-    monkeypatch.setitem(cli._SCENE_EMITTERS, "gazebo", emit)
+    monkeypatch.setitem(BACKENDS, "gazebo", SimpleNamespace(emit_scene=emit))
     rc = main(["scene", "layout.toml", "--target", "gazebo", "-o", "out"])
     captured = capsys.readouterr()
     assert rc == 0, captured.err

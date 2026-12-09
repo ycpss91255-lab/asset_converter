@@ -109,7 +109,7 @@ def d455(tmp_path):
 
 def test_isaac_preflight_preserves_massless_frames_and_layer_bytes(d455, tmp_path):
     from asset_converter.convert import convert_urdf
-    from asset_converter.isaac import convert_into
+    from asset_converter.backends.isaac.model import convert_into
     from asset_converter.loss_report import LossReport
 
     urdf, out = d455

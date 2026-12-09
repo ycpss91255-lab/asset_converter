@@ -2,35 +2,25 @@
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
-import os
-import tempfile
 import xml.etree.ElementTree as ET
-from contextlib import ExitStack
 from pathlib import Path
 from typing import Mapping
 
 import mujoco
 
-from asset_converter.backends.mujoco_sensors import check_sensors, write_optical_sensors
+from asset_converter.backends.mujoco.sensors import check_sensors, write_optical_sensors
 from asset_converter.collision_report import report_collision_losses
-from asset_converter.contact import DEFAULT_FRICTION, ContactError, load_model_contact
-from asset_converter.convert import ConvertError, check_joint_values, convert_model
-from asset_converter.frontends.actuation import load_actuation
-from asset_converter.frontends.sensors import load_sensors
+from asset_converter.contact import DEFAULT_FRICTION, ContactError
+from asset_converter.errors import ConvertError
 from asset_converter.ir.model import Drive, Sensor
-from asset_converter.ir.units import check_number
 from asset_converter.loss_report import LossReport
-from asset_converter.preflight import PreflightError, check_urdf, resolve_mesh_uri
+from asset_converter.preflight import PreflightError, resolve_mesh_uri
+from asset_converter.validation import check_number
 from asset_converter.world_link import WORLD_LINK_NAME, urdf_has_world_link
 
 
-_REPORT_FILENAME = "conversion_report.json"
-
-
-def _conversion_report(robot: ET.Element, sensors: tuple[Sensor, ...]) -> LossReport:
-    report = LossReport(target="mujoco")
+def _register_losses(robot: ET.Element, sensors: tuple[Sensor, ...], report: LossReport) -> None:
     check_sensors(sensors, report)
     for joint in robot.findall("joint"):
         limit = joint.find("limit")
@@ -38,7 +28,6 @@ def _conversion_report(robot: ET.Element, sensors: tuple[Sensor, ...]) -> LossRe
             report.register(kind="joint", name=joint.attrib["name"], field="velocity",
                             value=limit.attrib["velocity"], status="unsupported",
                             reason="MJCF has no native joint velocity limit")
-    return report
 
 
 def _stage_meshes(
@@ -261,105 +250,17 @@ def _write_model(
     mujoco.MjModel.from_xml_path(str(xml))
 
 
-def _publish(stage: Path, out: Path, filename: str) -> None:
-    # Serialize publishers so a rollback cannot remove a concurrent writer's
-    # assets. Lock the existing parent directory without leaving a lock file.
-    with ExitStack() as cleanup:
-        parent = os.open(out.parent, os.O_RDONLY | os.O_DIRECTORY)
-        cleanup.callback(os.close, parent)
-        fcntl.flock(parent, fcntl.LOCK_EX)
-        if not out.exists():
-            stage.replace(out)
-            return
-        # Install immutable meshes first. Readers of either generation of the
-        # XML can open every referenced mesh across the final atomic replace.
-        meshes = stage / "meshes"
-        with ExitStack() as rollback:
-            if meshes.exists():
-                dest = out / "meshes"
-                if dest.is_symlink():
-                    raise ValueError(f"expected a mesh directory at {dest}")
-                if not dest.exists():
-                    dest.mkdir()
-                    rollback.callback(dest.rmdir)
-                for src in meshes.iterdir():
-                    dst = dest / src.name
-                    if dst.exists() or dst.is_symlink():
-                        if dst.is_symlink() or dst.read_bytes() != src.read_bytes():
-                            raise ValueError(f"conflicting mesh at {dst}")
-                    else:
-                        src.replace(dst)
-                        rollback.callback(dst.unlink)
-            # Keep the previous report available for rollback until the XML is installed.
-            report = out / _REPORT_FILENAME
-            backup = stage.parent / "previous-report"
-            had_report = os.path.lexists(report)
-            if had_report:
-                os.link(report, backup, follow_symlinks=False)
-            (stage / _REPORT_FILENAME).replace(report)
-            if had_report:
-                rollback.callback(backup.replace, report)
-            else:
-                rollback.callback(report.unlink)
-            (stage / filename).replace(out / filename)
-            rollback.pop_all()
-
-
-def convert_urdf(
-    urdf_path: str | Path,
-    out_dir: str | Path,
-    packages: Mapping[str, str | Path] | None = None,
-    contact: str | Path | None = None,
-    actuation: str | Path | None = None,
-    sensors: str | Path | None = None,
-    *,
-    strict: bool = False,
-    xacro_args: Mapping[str, str] | None = None,
-) -> Path:
-    return convert_model(
-        "mujoco", urdf_path, out_dir, packages, contact, actuation, sensors,
-        strict=strict, xacro_args=xacro_args,
-    )
-
-
-def stage_model(urdf, stage, packages, contact=None, actuation=None, sensors=None):
-    """Convert one prepared URDF in a staging directory shared with its meshes."""
-    robot = check_urdf(urdf, packages, target="mujoco")
-    if robot.tag != "robot":
-        raise ValueError(f"{urdf}: expected a URDF <robot> root")
-    drives = load_actuation(actuation, urdf) if actuation is not None else {}
-    check_joint_values(robot, drives)
-    sensor_list = ()
-    if sensors is not None:
-        sensor_list = load_sensors(sensors, {link.get("name") for link in robot.findall("link")})
-
-    settings = load_model_contact(contact, robot)
-    report = _conversion_report(robot, sensor_list)
-    report_collision_losses(settings.collisions, report, urdf.parent, packages)
+def write_model(model, stage, report):
+    urdf, robot = model.urdf, model.robot
+    sensors = model.sensors or ()
+    _register_losses(robot, sensors, report)
+    report_collision_losses(model.contact.collisions, report, urdf.parent, model.packages)
     filename = urdf.stem + ".xml"
-    _stage_meshes(robot, urdf.parent, packages or {}, stage / "meshes")
+    _stage_meshes(robot, urdf.parent, model.packages or {}, stage / "meshes")
     try:
-        _write_model(robot, stage, filename, drives, settings.friction, sensor_list)
+        _write_model(robot, stage, filename, model.drives or {}, model.contact.friction, sensors)
     except ConvertError:
         raise
     except (mujoco.FatalError, ValueError) as e:
         raise ValueError(f"cannot convert {urdf}: {e}") from e
-    return stage / filename, report
-
-
-def convert_prepared_urdf(urdf, out, packages, contact, actuation, sensors, *, strict) -> Path:
-    """Publish the MJCF and loss report, rejecting reported losses in strict mode."""
-    filename = urdf.stem + ".xml"
-    if urdf in (out / filename, out / _REPORT_FILENAME):
-        raise ValueError(f"output would overwrite input URDF {urdf}")
-    out.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
-        stage = Path(tmp) / "model"
-        stage.mkdir()
-        _, report = stage_model(urdf, stage, packages, contact, actuation, sensors)
-        loss_count = report.emit()
-        if strict and loss_count:
-            raise ConvertError(f"strict conversion failed (reported losses: {loss_count})")
-        report.write_json(stage / _REPORT_FILENAME)
-        _publish(stage, out, filename)
-    return out / filename
+    return Path(filename)
