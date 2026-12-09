@@ -77,9 +77,10 @@ def test_convert_model_does_not_reuse_sensor_root(tmp_path):
                             xacro_args=xacro_args, sensor_root=_ROOT)
     assert product.is_file()
 
-    with pytest.raises(SensorsError, match="找不到感測器模型"):
+    with pytest.raises(SensorsError) as exc:
         convert_model("gazebo", urdf, tmp_path / "second", sensors=sensors,
                       xacro_args=xacro_args)
+    assert f"sensor model not found: {_MODEL} (pass --sensor-root)" in str(exc.value)
 
 
 def test_validate_resolves_sensor_model_for_gazebo(tmp_path, capsys):

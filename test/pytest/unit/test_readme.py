@@ -33,6 +33,24 @@ def test_readme_documents_validate_for_sim_asset_ci(filename):
 
 
 @pytest.mark.parametrize("filename", _READMES)
+def test_readme_documents_validate_sensor_root(filename):
+    sections = re.split(r"^##[ \t]+", _read_readme(filename), flags=re.MULTILINE)
+    section = next((part for part in sections if "sim_asset CI" in part.partition("\n")[0]), None)
+    assert section is not None, f"{filename} is missing the sim_asset CI section"
+    fence = r"^```[^\n]*\n(.*?)^```"
+    assert "--sensor-root" in re.sub(fence, "", section, flags=re.M | re.S), (
+        f"{filename} must explain --sensor-root in the validate section"
+    )
+    command = re.compile(
+        r"^python3? -m asset_converter validate\b[^\n#]*[ \t]--sensor-root[= \t]+\S+", re.M
+    )
+    examples = re.findall(fence, section, flags=re.M | re.S)
+    assert any(command.search(example.replace("\\\n", " ")) for example in examples), (
+        f"{filename} needs a validate example with --sensor-root"
+    )
+
+
+@pytest.mark.parametrize("filename", _READMES)
 def test_readme_documents_unit_check_limits_and_override(filename):
     content = _read_readme(filename)
     sections = re.split(r"^#{1,6}[ \t]+", content, flags=re.MULTILINE)

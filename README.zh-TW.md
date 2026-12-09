@@ -114,6 +114,13 @@ python -m asset_converter validate test/pytest/fixtures/tilt_tray/portable.urdf.
     --contact test/pytest/fixtures/tilt_tray/contact.toml > validation.json
 ```
 
+若 schema 1.1 的感測器設定參照模型，請用 `--sensor-root DIR` 指定轉換時使用的根目錄。`validate` 會依各筆 `model` 的值讀取 `DIR/<model>/config/sensor.toml`。
+
+```bash
+python -m asset_converter validate robot.urdf --target gazebo \
+    --sensors config/sensors.toml --sensor-root sensor_models > validation.json
+```
+
 預設目標為 `all`，也可指定 `isaac`、`gazebo` 或 `mujoco`。指令在暫存目錄轉換並讀回模型，比對連桿數、關節數、關節型別，以及各連桿的質量與主慣性矩（相對容許誤差 `1e-6`）。Gazebo 合併固定關節時，使用合併後的總質量與相對於共同質心的慣量進行比對。
 
 將 `validation.json` 保存為 CI 建置產物。標準錯誤輸出會列出各目標的結果。結束碼 `0` 表示全部通過，`1` 表示轉換、讀回或比對失敗，`2` 表示指令參數有誤。

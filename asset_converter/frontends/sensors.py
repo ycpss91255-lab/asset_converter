@@ -160,7 +160,7 @@ def _model_spec(entry, sensor_root, where, errors):
         errors.append(f"{where}.model: must be a non-empty relative model path")
         return None
     if sensor_root is None:
-        errors.append(f"{where}.model: 找不到感測器模型 {model!r}，請指定 --sensor-root")
+        errors.append(f"{where}.model: sensor model not found: {model} (pass --sensor-root)")
         return None
     try:
         root = Path(sensor_root).resolve()
