@@ -63,9 +63,10 @@ class ModelInput:
     sensors: tuple[Sensor, ...] | None
 
 
-def load_model(target, urdf, packages, contact=None, actuation=None, sensors=None) -> ModelInput:
+def load_model(target, urdf, packages, contact=None, actuation=None, sensors=None,
+               *, skip_unit_check=False) -> ModelInput:
     try:
-        robot = check_urdf(urdf, packages, target=target)
+        robot = check_urdf(urdf, packages, target=target, skip_unit_check=skip_unit_check)
     except PreflightError as exc:
         if target == "gazebo":
             raise ConvertError(str(exc)) from exc

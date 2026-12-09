@@ -37,6 +37,14 @@ just docker run -- python -m asset_converter model robot.urdf.xacro --target isa
 - The TOML files are optional and are never searched for automatically.
 - Exit codes: `0` success; `1` conversion or validation failure (message names the file or field, no traceback, no output left behind); `2` usage error.
 
+### Model unit checks
+
+Preflight checks visual and collision meshes for every target. After applying the URDF mesh scale, it rejects a bounding box if any axis exceeds 50 m or if all three axes are shorter than 1 mm. For an STL exported in millimetres, set `scale="0.001 0.001 0.001"` on the mesh to convert its coordinates to metres.
+
+A link mass above 10000 kg also fails preflight. When every collision on a link has a measurable, positive bounding-box volume, preflight divides the link mass by the sum of those volumes. A ratio above 1,000,000 kg/m³ flags a possible mass or length unit error.
+
+For a model whose dimensions and masses you have verified, pass `--skip-unit-check` to `model`. Other preflight checks still run. The converter records the override on stderr and, for MuJoCo, in `conversion_report.json`.
+
 ### Mesh collision approximation
 
 In `--contact config/contact.toml`, set `approximation` to `convex_hull` (the default), `convex_decomposition`, or `none`. A named URDF collision overrides its link setting, which overrides the model default. In this example, the tray requests decomposition except for its rim.
@@ -96,6 +104,7 @@ python -m asset_converter model test/pytest/fixtures/tilt_tray/tilt_tray.urdf.xa
 ```
 
 For your own robot, substitute the model and TOML paths and replace `test_meshes=..` with the package name from your mesh URIs and its directory relative to the model. The command expands xacro, checks mesh references and masses, and prints the root USD path. For the example, open `out/tilt_tray/tilt_tray.usda` and keep the adjacent `Payload/` directory with it.
+See the [URDF conversion fidelity assessment (Traditional Chinese)](doc/ingestion-fidelity.md) for what each target preserves.
 
 ## Scene layout (`scene.toml`)
 
