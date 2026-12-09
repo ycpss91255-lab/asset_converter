@@ -96,6 +96,7 @@ python -m asset_converter model test/pytest/fixtures/tilt_tray/tilt_tray.urdf.xa
 ```
 
 For your own robot, substitute the model and TOML paths and replace `test_meshes=..` with the package name from your mesh URIs and its directory relative to the model. The command expands xacro, checks mesh references and masses, and prints the root USD path. For the example, open `out/tilt_tray/tilt_tray.usda` and keep the adjacent `Payload/` directory with it.
+See the [URDF conversion fidelity assessment (Traditional Chinese)](doc/ingestion-fidelity.md) for what each target preserves.
 
 ## Scene layout (`scene.toml`)
 
