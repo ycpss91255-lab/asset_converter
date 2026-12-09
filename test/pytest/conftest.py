@@ -11,6 +11,15 @@ import pytest
 
 
 @pytest.fixture
+def output_bytes():
+    def snapshot(directory):
+        return {p.relative_to(directory): p.read_bytes()
+                for p in directory.rglob("*") if p.is_file()}
+
+    return snapshot
+
+
+@pytest.fixture
 def assert_golden_tree():
     fixtures = Path(__file__).parent / "fixtures"
 
